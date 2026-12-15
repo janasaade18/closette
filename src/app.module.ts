@@ -8,6 +8,7 @@ import { ScansModule } from './scans/scans.module';
 import { ShoesModule } from './shoes/shoes.module';
 import { BrandsModule } from './brands/brands.module';
 import { MuseModule } from './muse/muse.module';
+import { JewelryModule } from './jewelry/jewelry.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { MuseModule } from './muse/muse.module';
     ShoesModule,
     BrandsModule,
     MuseModule,
+    JewelryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
