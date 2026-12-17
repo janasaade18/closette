@@ -82,12 +82,25 @@ def main() -> None:
 
     item = _item_from_type(typed)
     garment = _describe(image, item, args.k)
-    # Prefer a fresh full-res SegFormer mask (no RLE round-trip) for cutouts.
-    mask = _full_resolution_cutout_mask(image)
+    # Prefer a fresh full-res SegFormer label map for exclusive fabric cutouts.
+    label_map, localization = _full_resolution_segformer(image)
+    mask = None
+    primary_label = None
+    if localization is not None:
+        mask = localization.mask
+        primary_label = localization.coarse_label
     if mask is None:
         mask = item.get("mask")
         mask = mask if hasattr(mask, "shape") else None
-    cutout = rgba_cutout(image, mask, box=garment.get("box"))
+    cutout = rgba_cutout(
+        image,
+        mask,
+        box=garment.get("box"),
+        label_map=label_map,
+        primary_label=primary_label,
+        square=True,
+        pad_ratio=0.08,
+    )
     cutout_path = args.cutout_out
     if cutout_path is None:
         cutout_path = args.image.with_name("cutout.png")
@@ -110,19 +123,25 @@ def main() -> None:
     )
 
 
-def _full_resolution_cutout_mask(image: Image.Image):
-    """Run SegFormer once more for an unscaled cutout mask, or None on failure."""
+def _full_resolution_segformer(image: Image.Image):
+    """Run SegFormer once for label map + primary localization, or (None, None)."""
     try:
         if str(GARMENT_ROOT) not in sys.path:
             sys.path.insert(0, str(GARMENT_ROOT))
         from inference.localize import SegFormerSegmenter
+        from taxonomy import load_taxonomy
 
-        localization = SegFormerSegmenter().segment(image)
-        if localization is None:
-            return None
-        return localization.mask
+        segmenter = SegFormerSegmenter()
+        label_map = segmenter.label_map(image)
+        minimum = float(load_taxonomy()["policy"]["min_garment_area_ratio"])
+        from inference.localize import localization_from_label_map
+
+        localization = localization_from_label_map(
+            label_map, min_area_ratio=minimum
+        )
+        return label_map, localization
     except Exception:
-        return None
+        return None, None
 
 
 def _json_default(value):

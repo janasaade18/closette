@@ -51,20 +51,29 @@ GARMENT_LABELS = {
 
 SHOE_LABELS = {"Left-shoe", "Right-shoe"}
 
-# SegFormer often paints sleeves/folds as arms or legs. Keep those labels so
-# fabric sleeves survive, then quality.cutout drops bare-skin pixels.
+# Fabric classes only — never Face/Hair as cutout core. Sleeve fabric that
+# SegFormer paints as arms is recovered in quality.cutout from non-skin RGB.
 CUTOUT_LABELS = {
     "Hat": {"Hat"},
-    "Upper-clothes": {"Upper-clothes", "Left-arm", "Right-arm"},
-    "Skirt": {"Skirt", "Left-leg", "Right-leg"},
-    "Pants": {"Pants", "Left-leg", "Right-leg"},
-    "Dress": {"Dress", "Left-arm", "Right-arm", "Left-leg", "Right-leg"},
+    "Upper-clothes": {"Upper-clothes"},
+    "Skirt": {"Skirt"},
+    "Pants": {"Pants"},
+    "Dress": {"Dress"},
     "Belt": {"Belt"},
     "Left-shoe": SHOE_LABELS,
     "Right-shoe": SHOE_LABELS,
     "Bag": {"Bag"},
     "Scarf": {"Scarf"},
 }
+
+LIMB_LABELS_FOR = {
+    "Upper-clothes": {"Left-arm", "Right-arm"},
+    "Skirt": {"Left-leg", "Right-leg"},
+    "Pants": {"Left-leg", "Right-leg"},
+    "Dress": {"Left-arm", "Right-arm", "Left-leg", "Right-leg"},
+}
+
+BODY_LABELS = {"Hair", "Face", "Left-arm", "Right-arm", "Left-leg", "Right-leg"}
 
 # Coarse mask labels that may agree with a Closette category.
 # A skirt region is a bottom. Dress has its own mask class, so a skirt
@@ -132,14 +141,34 @@ def localization_from_label_map(
 
 
 def mask_for_cutout(label_map: np.ndarray, primary_label: str) -> np.ndarray:
-    """Binary mask that keeps the garment plus closely related body parts."""
+    """Binary mask for one garment — fabric only, no body, no other clothes."""
     names = CUTOUT_LABELS.get(primary_label, {primary_label})
-    ids = [
+    primary_names = {primary_label} if primary_label in names else set(names)
+    if primary_label in SHOE_LABELS:
+        primary_names = set(SHOE_LABELS)
+
+    primary_ids = [
+        index for index, label in EXPECTED_LABELS.items() if label in primary_names
+    ]
+    primary = np.isin(label_map, primary_ids)
+    if not primary.any():
+        return primary
+
+    other_garment_ids = [
         index
         for index, label in EXPECTED_LABELS.items()
-        if label in names
+        if label in GARMENT_LABELS and label not in primary_names
     ]
-    return np.isin(label_map, ids)
+    body_ids = [
+        index for index, label in EXPECTED_LABELS.items() if label in BODY_LABELS
+    ]
+    cleaned = primary & ~np.isin(label_map, other_garment_ids + body_ids)
+    return cleaned if cleaned.any() else primary
+
+
+def limb_ids_for(primary_label: str) -> list[int]:
+    names = LIMB_LABELS_FOR.get(primary_label, set())
+    return [index for index, label in EXPECTED_LABELS.items() if label in names]
 
 
 def _ids_for(name: str) -> list[int]:
@@ -222,6 +251,14 @@ class SegFormerSegmenter:
         self._device = None
 
     def segment(self, image: Image.Image) -> Localization | None:
+        label_map = self.label_map(image)
+        from taxonomy import load_taxonomy
+
+        minimum = float(load_taxonomy()["policy"]["min_garment_area_ratio"])
+        return localization_from_label_map(label_map, min_area_ratio=minimum)
+
+    def label_map(self, image: Image.Image) -> np.ndarray:
+        """Full-resolution SegFormer id map for exclusive cutouts."""
         self._ensure()
         import torch
 
@@ -241,10 +278,7 @@ class SegFormerSegmenter:
             label_image = Image.fromarray(label_map.astype(np.uint8), mode="L")
             label_image = label_image.resize(image.size, Image.Resampling.NEAREST)
             label_map = np.asarray(label_image)
-        from taxonomy import load_taxonomy
-
-        minimum = float(load_taxonomy()["policy"]["min_garment_area_ratio"])
-        return localization_from_label_map(label_map, min_area_ratio=minimum)
+        return label_map
 
     def _ensure(self) -> None:
         if self._model is not None:
