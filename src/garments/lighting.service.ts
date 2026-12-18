@@ -24,6 +24,9 @@ export type LightingResult = {
   issues: string[];
   guidance: string;
   metrics?: Record<string, number>;
+  severity?: 'good' | 'warn' | 'fail';
+  blocking?: string[];
+  warnings?: string[];
 };
 
 @Injectable()
