@@ -18,6 +18,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "seed:necklaces": "ts-node --project scripts/tsconfig.json scripts/seed-necklaces.ts",
+    "check:necklaces": "ts-node --project scripts/tsconfig.json scripts/check-necklace-api.ts",
     "prepare": "husky"
   },
   "dependencies": {
@@ -59,6 +61,7 @@
     "jest": "^30.0.0",
     "lint-staged": "^16.4.0",
     "prettier": "^3.4.2",
+    "sharp": "^0.35.6",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
