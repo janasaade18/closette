@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import sys
+from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -98,6 +101,46 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             result["latency_ms"],
         )
         return result
+
+    @app.post("/v1/garments/appearance")
+    async def appearance(
+        image: UploadFile = File(...),
+        classification: str | None = Form(None),
+        k: int | None = Form(None),
+    ) -> dict:
+        payload = await image.read(MAX_IMAGE_BYTES + 1)
+        try:
+            photo = load_image(payload)
+        except InvalidImage as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS.get(exc.code, 400),
+                detail=error_body(exc.code, exc.message),
+            ) from exc
+
+        parsed_classification = None
+        if classification:
+            try:
+                parsed_classification = json.loads(classification)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=error_body("invalid_classification", "classification must be JSON"),
+                ) from exc
+
+        color_pattern_dir = str(Path(__file__).resolve().parents[1] / "color_pattern")
+        if color_pattern_dir not in sys.path:
+            sys.path.insert(0, color_pattern_dir)
+
+        import pipeline as cp_pipeline
+
+        if parsed_classification is None:
+            cp_pipeline._TYPE_PIPELINE = _pipeline(app)
+
+        return cp_pipeline.classify_photo(
+            photo,
+            parsed_classification,
+            k=k if k is not None else 6,
+        )
 
     @app.post("/v1/garments/corrections")
     def corrections(body: dict) -> dict:

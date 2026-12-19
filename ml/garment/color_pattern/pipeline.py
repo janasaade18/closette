@@ -19,6 +19,7 @@ from texture import classify_texture
 
 MODEL_VERSION = "color-pattern-v1"
 GARMENT_ROOT = Path(__file__).resolve().parents[1]
+_TYPE_PIPELINE = None
 
 
 def analyze(
@@ -37,8 +38,8 @@ def analyze(
         return {
             "status": "failed",
             "color": None,
-            "pattern": {"primary": "unknown", "confidence": 0.0},
-            "texture": {"primary": "unknown", "confidence": 0.0},
+            "pattern": {"primary": "unknown", "confidence": 0.0, "path": "none", "crop": "unmasked"},
+            "texture": {"primary": "unknown", "confidence": 0.0, "path": "none", "crop": "unmasked"},
             "model_version": MODEL_VERSION,
             "error": str(error),
         }
@@ -82,12 +83,15 @@ def classify_photo(
 
 def _from_type_model(image: Image.Image) -> dict:
     """SegFormer box plus FashionCLIP label. MobileNet is used only when it covers the taxonomy."""
+    global _TYPE_PIPELINE
     if str(GARMENT_ROOT) not in sys.path:
         sys.path.insert(0, str(GARMENT_ROOT))
     from inference.pipeline import ModelError, build_default_pipeline
 
     try:
-        return build_default_pipeline().predict_image(
+        if _TYPE_PIPELINE is None:
+            _TYPE_PIPELINE = build_default_pipeline()
+        return _TYPE_PIPELINE.predict_image(
             image,
             include_embedding=False,
             include_mask=True,
@@ -165,8 +169,8 @@ def _describe(image: Image.Image, item: dict, k: int) -> dict:
         "confidence": item.get("confidence"),
         "box": box,
         "color": extract_colors(image, box=box, mask=mask, k=k),
-        "pattern": classify_pattern(image, box=box),
-        "texture": classify_texture(image, box=box),
+        "pattern": classify_pattern(image, box=box, mask=mask),
+        "texture": classify_texture(image, box=box, mask=mask),
     }
     if item.get("category") is not None:
         described["category"] = item.get("category")
