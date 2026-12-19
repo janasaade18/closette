@@ -14,6 +14,7 @@ import { MlRunnerService } from './ml-runner.service';
 const SCRIPT_DIR = join(process.cwd(), 'ml', 'garment', 'color_pattern');
 const PIPELINE = join(SCRIPT_DIR, 'pipeline.py');
 const TIMEOUT_MS = 900_000;
+const ML_HTTP_TIMEOUT_MS = 60_000;
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -28,8 +29,20 @@ export type ClassifiedGarment = {
   confidence: number | null;
   box: number[] | null;
   color: unknown;
-  pattern: { primary: string; confidence: number };
-  texture: { primary: string; confidence: number };
+  pattern: {
+    primary: string;
+    confidence: number;
+    path?: string;
+    crop?: string;
+    foreground_ratio?: number;
+  };
+  texture: {
+    primary: string;
+    confidence: number;
+    path?: string;
+    crop?: string;
+    foreground_ratio?: number;
+  };
 };
 
 export type AppearanceResult = {
@@ -68,16 +81,37 @@ export class AppearanceService {
       });
     }
 
+    const parsedClassification = dto.classification
+      ? this.parseClassification(dto.classification)
+      : undefined;
+
+    const mlUrl = process.env.CLOSETTE_GARMENT_ML_URL?.trim().replace(
+      /\/$/,
+      '',
+    );
+    if (mlUrl) {
+      const fastResult = await this.tryPersistentMlService(
+        mlUrl,
+        file,
+        extension,
+        parsedClassification,
+        dto.k,
+      );
+      if (fastResult) {
+        return fastResult;
+      }
+    }
+
     const directory = await mkdtemp(join(tmpdir(), 'closette-garment-'));
     const imagePath = join(directory, `photo${extension}`);
     try {
       await writeFile(imagePath, file.buffer);
       const args = [PIPELINE, imagePath];
-      if (dto.classification) {
+      if (parsedClassification !== undefined) {
         const classificationPath = join(directory, 'classification.json');
         await writeFile(
           classificationPath,
-          JSON.stringify(this.parseClassification(dto.classification)),
+          JSON.stringify(parsedClassification),
         );
         args.push('--classification', classificationPath);
       }
@@ -93,6 +127,47 @@ export class AppearanceService {
       return this.parseResult(stdout);
     } finally {
       await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  private async tryPersistentMlService(
+    mlUrl: string,
+    file: Express.Multer.File,
+    extension: string,
+    classification: unknown,
+    k?: number,
+  ): Promise<AppearanceResult | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ML_HTTP_TIMEOUT_MS);
+    try {
+      const form = new FormData();
+      const blob = new Blob([new Uint8Array(file.buffer)], {
+        type: file.mimetype || 'image/jpeg',
+      });
+      form.append('image', blob, `photo${extension}`);
+      if (classification !== undefined) {
+        form.append('classification', JSON.stringify(classification));
+      }
+      if (k != null) {
+        form.append('k', String(k));
+      }
+      const response = await fetch(`${mlUrl}/v1/garments/appearance`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const result = this.parseResult(await response.text());
+      if (result.status === 'failed') {
+        return null;
+      }
+      return result;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
