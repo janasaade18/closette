@@ -108,7 +108,9 @@ export class TryOnService implements OnModuleInit {
       })
       .in('status', ['queued', 'running']);
     if (error) {
-      this.logger.warn(`Could not close interrupted try-on jobs: ${error.message}`);
+      this.logger.warn(
+        `Could not close interrupted try-on jobs: ${error.message}`,
+      );
     }
   }
 
@@ -138,7 +140,9 @@ export class TryOnService implements OnModuleInit {
       .from(TRYON_PHOTOS_BUCKET)
       .upload(path, file.buffer, { contentType: file.mimetype, upsert: false });
     if (uploadError) {
-      throw new InternalServerErrorException(`Could not store the photo: ${uploadError.message}`);
+      throw new InternalServerErrorException(
+        `Could not store the photo: ${uploadError.message}`,
+      );
     }
 
     const { error } = await this.client
@@ -146,13 +150,18 @@ export class TryOnService implements OnModuleInit {
       .update({ tryon_photo_path: path })
       .eq('id', userId);
     if (error) {
-      throw new InternalServerErrorException(`Could not save the photo: ${error.message}`);
+      throw new InternalServerErrorException(
+        `Could not save the photo: ${error.message}`,
+      );
     }
 
     if (previous && previous !== path) {
       await this.client.storage.from(TRYON_PHOTOS_BUCKET).remove([previous]);
     }
-    return { hasPhoto: true, photoUrl: await this.signedUrl(TRYON_PHOTOS_BUCKET, path) };
+    return {
+      hasPhoto: true,
+      photoUrl: await this.signedUrl(TRYON_PHOTOS_BUCKET, path),
+    };
   }
 
   async deletePhoto(userId: string) {
@@ -162,7 +171,9 @@ export class TryOnService implements OnModuleInit {
       .update({ tryon_photo_path: null })
       .eq('id', userId);
     if (error) {
-      throw new InternalServerErrorException(`Could not remove the photo: ${error.message}`);
+      throw new InternalServerErrorException(
+        `Could not remove the photo: ${error.message}`,
+      );
     }
     if (previous) {
       await this.client.storage.from(TRYON_PHOTOS_BUCKET).remove([previous]);
@@ -179,13 +190,17 @@ export class TryOnService implements OnModuleInit {
     if (error) {
       throw new InternalServerErrorException(error.message);
     }
-    const path = (data as { tryon_photo_path?: string | null } | null)?.tryon_photo_path;
+    const path = (data as { tryon_photo_path?: string | null } | null)
+      ?.tryon_photo_path;
     return path || null;
   }
 
   // ---------------------------------------------------------------- jobs
 
-  async createJob(userId: string, requested: TryOnPieceDto[]): Promise<TryOnJobView> {
+  async createJob(
+    userId: string,
+    requested: TryOnPieceDto[],
+  ): Promise<TryOnJobView> {
     const personPhotoPath = await this.photoPath(userId);
     if (!personPhotoPath) {
       throw new BadRequestException('Add a full-body photo first.');
@@ -201,7 +216,9 @@ export class TryOnService implements OnModuleInit {
       throw new InternalServerErrorException(activeError.message);
     }
     if (active?.length) {
-      throw new ConflictException('Your last look is still being made. Wait for it to finish.');
+      throw new ConflictException(
+        'Your last look is still being made. Wait for it to finish.',
+      );
     }
 
     const pieces = orderForTryOn(await this.resolvePieces(userId, requested));
@@ -221,15 +238,19 @@ export class TryOnService implements OnModuleInit {
         completed_steps: 0,
       })
       .select('*')
-      .single();
+      .single<JobRow>();
     if (error || !data) {
-      throw new InternalServerErrorException(`Could not start the try-on: ${error?.message}`);
+      throw new InternalServerErrorException(
+        `Could not start the try-on: ${error?.message}`,
+      );
     }
 
-    const job = data as JobRow;
+    const job = data;
     this.queue = this.queue
       .then(() => this.process(job.id))
-      .catch((failure) => this.logger.error(`Try-on queue error: ${String(failure)}`));
+      .catch((failure) =>
+        this.logger.error(`Try-on queue error: ${String(failure)}`),
+      );
     return this.toView(job);
   }
 
@@ -239,14 +260,14 @@ export class TryOnService implements OnModuleInit {
       .select('*')
       .eq('id', jobId)
       .eq('user_id', userId)
-      .maybeSingle();
+      .maybeSingle<JobRow>();
     if (error) {
       throw new InternalServerErrorException(error.message);
     }
     if (!data) {
       throw new NotFoundException('This try-on does not exist.');
     }
-    return this.toView(data as JobRow);
+    return this.toView(data);
   }
 
   /** The try-on gallery: the user's finished looks, newest first. */
@@ -262,14 +283,28 @@ export class TryOnService implements OnModuleInit {
       throw new InternalServerErrorException(error.message);
     }
     const rows = (data ?? []) as JobRow[];
-    const paths = rows.map((row) => row.result_path).filter((path): path is string => Boolean(path));
+    const paths = rows
+      .map((row) => row.result_path)
+      .filter((path): path is string => Boolean(path));
     const urls = await this.signedUrls(TRYON_RESULTS_BUCKET, paths);
-    return rows.map((row) => this.toViewSync(row, row.result_path ? urls.get(row.result_path) ?? null : null));
+    return rows.map((row) =>
+      this.toViewSync(
+        row,
+        row.result_path ? (urls.get(row.result_path) ?? null) : null,
+      ),
+    );
   }
 
-  private async resolvePieces(userId: string, requested: TryOnPieceDto[]): Promise<ResolvedPiece[]> {
-    const closetIds = requested.filter((piece) => piece.source === 'closet').map((piece) => piece.id);
-    const shopIds = requested.filter((piece) => piece.source === 'shop').map((piece) => piece.id);
+  private async resolvePieces(
+    userId: string,
+    requested: TryOnPieceDto[],
+  ): Promise<ResolvedPiece[]> {
+    const closetIds = requested
+      .filter((piece) => piece.source === 'closet')
+      .map((piece) => piece.id);
+    const shopIds = requested
+      .filter((piece) => piece.source === 'shop')
+      .map((piece) => piece.id);
     const resolved = new Map<string, ResolvedPiece>();
 
     if (closetIds.length) {
@@ -283,9 +318,13 @@ export class TryOnService implements OnModuleInit {
       }
       for (const row of (data ?? []) as Array<Record<string, string | null>>) {
         const slot = slotForClosetGarment(row.category, row.subcategory);
-        const name = titleCase(row.subcategory ?? row.category ?? 'Closet piece');
+        const name = titleCase(
+          row.subcategory ?? row.category ?? 'Closet piece',
+        );
         if (!slot) {
-          throw new BadRequestException(`${name} can't be tried on yet. Pick a top, bottom, dress or outer layer.`);
+          throw new BadRequestException(
+            `${name} can't be tried on yet. Pick a top, bottom, dress or outer layer.`,
+          );
         }
         resolved.set(`closet:${row.id}`, {
           source: 'closet',
@@ -305,7 +344,9 @@ export class TryOnService implements OnModuleInit {
     if (shopIds.length) {
       const { data, error } = await this.client
         .from('brand_products')
-        .select('id, name, category, image_path, price, brand_id, is_active, brands!inner(name, is_active)')
+        .select(
+          'id, name, category, image_path, price, brand_id, is_active, brands!inner(name, is_active)',
+        )
         .in('id', shopIds);
       if (error) {
         throw new InternalServerErrorException(error.message);
@@ -318,7 +359,10 @@ export class TryOnService implements OnModuleInit {
         price: number | string | null;
         brand_id: string;
         is_active: boolean;
-        brands: { name: string; is_active: boolean } | Array<{ name: string; is_active: boolean }> | null;
+        brands:
+          | { name: string; is_active: boolean }
+          | Array<{ name: string; is_active: boolean }>
+          | null;
       };
       for (const row of (data ?? []) as ProductRow[]) {
         const brand = Array.isArray(row.brands) ? row.brands[0] : row.brands;
@@ -327,10 +371,14 @@ export class TryOnService implements OnModuleInit {
         }
         const slot = slotForProductCategory(row.category);
         if (!slot) {
-          throw new BadRequestException(`${row.name} can't be tried on yet. Pick a top, bottom, dress or outer layer.`);
+          throw new BadRequestException(
+            `${row.name} can't be tried on yet. Pick a top, bottom, dress or outer layer.`,
+          );
         }
         if (!row.image_path) {
-          throw new BadRequestException(`${row.name} has no photo yet, so it can't be tried on.`);
+          throw new BadRequestException(
+            `${row.name} has no photo yet, so it can't be tried on.`,
+          );
         }
         resolved.set(`shop:${row.id}`, {
           source: 'shop',
@@ -339,7 +387,9 @@ export class TryOnService implements OnModuleInit {
           name: row.name,
           imageBucket: BRAND_IMAGES_BUCKET,
           imagePath: row.image_path,
-          imageUrl: this.client.storage.from(BRAND_IMAGES_BUCKET).getPublicUrl(row.image_path).data.publicUrl,
+          imageUrl: this.client.storage
+            .from(BRAND_IMAGES_BUCKET)
+            .getPublicUrl(row.image_path).data.publicUrl,
           brandId: row.brand_id,
           brandName: brand.name,
           price: row.price == null ? null : Number(row.price),
@@ -367,12 +417,12 @@ export class TryOnService implements OnModuleInit {
       .from('tryon_jobs')
       .select('*')
       .eq('id', jobId)
-      .maybeSingle();
+      .maybeSingle<JobRow>();
     if (error || !data) {
       this.logger.error(`Try-on job ${jobId} vanished before it ran.`);
       return;
     }
-    const job = data as JobRow;
+    const job = data;
 
     try {
       const info = await this.worker.info();
@@ -383,7 +433,11 @@ export class TryOnService implements OnModuleInit {
       });
 
       const modelVersion = `${info.engine}:${info.version}`;
-      const keys = stepCacheKeys(job.person_photo_path, job.pieces, modelVersion);
+      const keys = stepCacheKeys(
+        job.person_photo_path,
+        job.pieces,
+        modelVersion,
+      );
       const { data: hits, error: cacheError } = await this.client
         .from('tryon_cache')
         .select('key, result_path')
@@ -392,7 +446,9 @@ export class TryOnService implements OnModuleInit {
         throw new Error(cacheError.message);
       }
       const cached = new Map(
-        ((hits ?? []) as Array<{ key: string; result_path: string }>).map((hit) => [hit.key, hit.result_path]),
+        ((hits ?? []) as Array<{ key: string; result_path: string }>).map(
+          (hit) => [hit.key, hit.result_path],
+        ),
       );
       const { startIndex, cachedPath } = resumePoint(keys, cached);
 
@@ -408,19 +464,31 @@ export class TryOnService implements OnModuleInit {
 
         for (let index = startIndex; index < keys.length; index += 1) {
           const piece = job.pieces[index];
-          const garment = await this.download(piece.imageBucket, piece.imagePath);
-          current = await this.worker.step(current, garment, CLOTH_TYPE_BY_SLOT[piece.slot]);
+          const garment = await this.download(
+            piece.imageBucket,
+            piece.imagePath,
+          );
+          current = await this.worker.step(
+            current,
+            garment,
+            CLOTH_TYPE_BY_SLOT[piece.slot],
+          );
 
           const path = `${job.user_id}/${keys[index]}.png`;
           const { error: uploadError } = await this.client.storage
             .from(TRYON_RESULTS_BUCKET)
             .upload(path, current, { contentType: 'image/png', upsert: true });
           if (uploadError) {
-            throw new Error(`Could not store the result: ${uploadError.message}`);
+            throw new Error(
+              `Could not store the result: ${uploadError.message}`,
+            );
           }
           await this.client
             .from('tryon_cache')
-            .upsert({ key: keys[index], user_id: job.user_id, result_path: path }, { onConflict: 'key' });
+            .upsert(
+              { key: keys[index], user_id: job.user_id, result_path: path },
+              { onConflict: 'key' },
+            );
 
           resultPath = path;
           await this.updateJob(job.id, { completed_steps: index + 1 });
@@ -448,24 +516,38 @@ export class TryOnService implements OnModuleInit {
   }
 
   private async updateJob(jobId: string, patch: Record<string, unknown>) {
-    const { error } = await this.client.from('tryon_jobs').update(patch).eq('id', jobId);
+    const { error } = await this.client
+      .from('tryon_jobs')
+      .update(patch)
+      .eq('id', jobId);
     if (error) {
-      this.logger.warn(`Could not update try-on job ${jobId}: ${error.message}`);
+      this.logger.warn(
+        `Could not update try-on job ${jobId}: ${error.message}`,
+      );
     }
   }
 
   private async download(bucket: string, path: string): Promise<Buffer> {
-    const { data, error } = await this.client.storage.from(bucket).download(path);
+    const { data, error } = await this.client.storage
+      .from(bucket)
+      .download(path);
     if (error || !data) {
-      throw new Error(`Could not read ${bucket}/${path}: ${error?.message ?? 'empty file'}`);
+      throw new Error(
+        `Could not read ${bucket}/${path}: ${error?.message ?? 'empty file'}`,
+      );
     }
     return Buffer.from(await data.arrayBuffer());
   }
 
   // ---------------------------------------------------------------- views
 
-  private async signedUrl(bucket: string, path: string): Promise<string | null> {
-    const { data, error } = await this.client.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
+  private async signedUrl(
+    bucket: string,
+    path: string,
+  ): Promise<string | null> {
+    const { data, error } = await this.client.storage
+      .from(bucket)
+      .createSignedUrl(path, SIGNED_URL_SECONDS);
     if (error) {
       this.logger.warn(`Could not sign ${bucket}/${path}: ${error.message}`);
       return null;
@@ -473,9 +555,14 @@ export class TryOnService implements OnModuleInit {
     return data?.signedUrl ?? null;
   }
 
-  private async signedUrls(bucket: string, paths: string[]): Promise<Map<string, string>> {
+  private async signedUrls(
+    bucket: string,
+    paths: string[],
+  ): Promise<Map<string, string>> {
     if (!paths.length) return new Map();
-    const { data, error } = await this.client.storage.from(bucket).createSignedUrls(paths, SIGNED_URL_SECONDS);
+    const { data, error } = await this.client.storage
+      .from(bucket)
+      .createSignedUrls(paths, SIGNED_URL_SECONDS);
     if (error) {
       this.logger.warn(`Could not sign ${bucket} results: ${error.message}`);
       return new Map();
@@ -483,14 +570,15 @@ export class TryOnService implements OnModuleInit {
     return new Map(
       (data ?? [])
         .filter((entry) => entry.path && entry.signedUrl)
-        .map((entry) => [entry.path as string, entry.signedUrl]),
+        .map((entry) => [entry.path as string, entry.signedUrl as string]),
     );
   }
 
   private async toView(row: JobRow): Promise<TryOnJobView> {
-    const url = row.status === 'succeeded' && row.result_path
-      ? await this.signedUrl(TRYON_RESULTS_BUCKET, row.result_path)
-      : null;
+    const url =
+      row.status === 'succeeded' && row.result_path
+        ? await this.signedUrl(TRYON_RESULTS_BUCKET, row.result_path)
+        : null;
     return this.toViewSync(row, url);
   }
 
@@ -522,4 +610,3 @@ export class TryOnService implements OnModuleInit {
     };
   }
 }
-
