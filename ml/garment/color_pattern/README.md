@@ -41,7 +41,13 @@ print(classify_photo("photo.jpg"))
 
 ## Response
 
-`status` is `success`, `review`, `unclear`, or `failed`. `unclear` and `failed` return `garments: []`. A failed photo includes an `error`. Proportions inside each color sum to 1. Pattern or texture confidence below 0.55 becomes `unknown`. Color uses the type model's mask when one is returned.
+`status` is `success`, `review`, `unclear`, or `failed`. `unclear` and `failed` return `garments: []`. A failed photo includes an `error`. Proportions inside each color sum to 1. Color, pattern, and texture all use the SegFormer mask when one is returned: non-garment pixels inside the bounding box are filled with the garment mean RGB after a light edge erosion, and crops with less than 15% garment foreground abstain (`path: "background_guard"`) so walls, floors, and rugs cannot vote.
+
+### Pattern & texture thresholds and paths
+
+We **kept** `MIN_CONFIDENCE = 0.55` on the MobileNetV3-Small heads (and added a `0.10`/`0.12` top-2 margin gate plus `0.90` on domain-overfit print classes) instead of lowering MobileNet thresholds, because real closet testing showed the 2-epoch frozen MobileNet heads false-positived as `polka_dot`/`animal_print`/`silk` on plain indoor photos. Instead, we fixed the **input crop** (eroded SegFormer mask fill + foreground-ratio guard) and paired MobileNet with **FashionCLIP zero-shot verification** (`clip_fallback.py`, reusing `ml/garment/weights/fashion-clip/` with `0.45`/`0.40` pattern and `0.42` texture floors + `0.08` margin).
+
+Each `pattern` and `texture` object logs which path ran (`path`: `mobilenet`, `fashionclip`, `gabor`, `background_guard`, or `none`), whether the crop was masked (`crop`: `masked` or `unmasked`), and `foreground_ratio`.
 
 `model_version` is `color-pattern-v1`.
 
@@ -59,8 +65,8 @@ print(classify_photo("photo.jpg"))
         "secondary": [{ "name": "white", "hex": "#F5F5F0", "proportion": 0.38 }],
         "is_multicolor": true
       },
-      "pattern": { "primary": "striped", "confidence": 0.81 },
-      "texture": { "primary": "cotton", "confidence": 0.7 }
+      "pattern": { "primary": "striped", "confidence": 0.81, "path": "fashionclip", "crop": "masked", "foreground_ratio": 0.68 },
+      "texture": { "primary": "cotton", "confidence": 0.89, "path": "fashionclip", "crop": "masked", "foreground_ratio": 0.68 }
     }
   ],
   "model_version": "color-pattern-v1"

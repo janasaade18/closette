@@ -6,10 +6,13 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
+from clip_fallback import _adaptive_patch_weight
 from color import extract_colors
+from crop_utils import extract_interior_fabric_patch, has_multiple_color_blocks
 from palette import COLOR_NAMES
 from pattern import PATTERN_LABELS, classify_gabor, classify_pattern
 from pipeline import analyze, classify_photo, _mask_array
+from texture import classify_texture
 
 
 def _canvas(color: tuple[int, int, int], size: int = 160) -> Image.Image:
@@ -138,6 +141,87 @@ class PatternTests(unittest.TestCase):
         noise = rng.integers(0, 255, (160, 160, 3), dtype=np.uint8)
         result = classify_gabor(Image.fromarray(noise))
         self.assertEqual(result["primary"], "unknown")
+        self.assertEqual(result["path"], "gabor")
+        self.assertEqual(result["crop"], "unmasked")
+
+    def test_mostly_background_crop_does_not_return_confident_pattern(self) -> None:
+        # Busy striped background with a tiny garment occupying only 4% of the box.
+        image = _stripes()
+        ImageDraw.Draw(image).rectangle((64, 64, 95, 95), fill=(28, 42, 92))
+        mask = np.zeros((160, 160), dtype=bool)
+        mask[64:96, 64:96] = True
+
+        pattern_result = classify_pattern(image, box=[0, 0, 160, 160], mask=mask)
+        self.assertEqual(pattern_result["primary"], "unknown")
+        self.assertLess(pattern_result["confidence"], 0.55)
+        self.assertEqual(pattern_result["path"], "background_guard")
+        self.assertEqual(pattern_result["crop"], "masked")
+        self.assertLess(pattern_result["foreground_ratio"], 0.15)
+
+        gabor_result = classify_gabor(image, box=[0, 0, 160, 160], mask=mask)
+        self.assertEqual(gabor_result["primary"], "unknown")
+        self.assertEqual(gabor_result["path"], "background_guard")
+
+    def test_masked_solid_garment_on_striped_background_is_not_striped(self) -> None:
+        image = _stripes()
+        ImageDraw.Draw(image).rectangle((30, 30, 130, 130), fill=(28, 42, 92))
+        mask = np.zeros((160, 160), dtype=bool)
+        mask[30:130, 30:130] = True
+
+        result = classify_pattern(image, box=[0, 0, 160, 160], mask=mask)
+        self.assertNotIn(result["primary"], ("striped", "plaid", "checked", "floral"))
+        self.assertEqual(result["crop"], "masked")
+        self.assertIn(result["path"], ("mobilenet", "fashionclip", "gabor"))
+
+    def test_gabor_fallback_logs_path_when_models_missing(self) -> None:
+        with (
+            patch("pattern._classify_finetuned_crop", return_value=None),
+            patch("clip_fallback.classify_pattern_clip", return_value=None),
+        ):
+            result = classify_pattern(_stripes())
+        self.assertEqual(result["primary"], "striped")
+        self.assertEqual(result["path"], "gabor")
+        self.assertEqual(result["crop"], "unmasked")
+
+    def test_color_block_guard_distinguishes_solid_with_zipper_from_true_panels(self) -> None:
+        solid_zipper = _canvas((35, 55, 90), 160)
+        ImageDraw.Draw(solid_zipper).rectangle((78, 0, 82, 159), fill=(210, 210, 210))
+        mask = np.ones((160, 160), dtype=bool)
+        self.assertFalse(has_multiple_color_blocks(solid_zipper, mask))
+
+        two_panel = _canvas((35, 55, 90), 160)
+        ImageDraw.Draw(two_panel).rectangle((80, 0, 159, 159), fill=(210, 45, 50))
+        self.assertTrue(has_multiple_color_blocks(two_panel, mask))
+
+    def test_interior_fabric_patch_and_adaptive_weight(self) -> None:
+        image = _canvas((200, 200, 200), 160)
+        ImageDraw.Draw(image).rectangle((20, 20, 140, 140), fill=(30, 80, 120))
+        mask = np.zeros((160, 160), dtype=bool)
+        mask[20:140, 20:140] = True
+        patch = extract_interior_fabric_patch(image, mask)
+        self.assertIsNotNone(patch)
+        self.assertGreaterEqual(min(patch.size), 60)
+        self.assertAlmostEqual(_adaptive_patch_weight(None), 0.0)
+        self.assertLess(_adaptive_patch_weight(Image.new("RGB", (24, 24))), _adaptive_patch_weight(Image.new("RGB", (120, 120))))
+
+    def test_texture_mobilenet_does_not_override_clip_abstention(self) -> None:
+        image = _canvas((90, 95, 100), 160)
+        abstain = {
+            "primary": "unknown",
+            "confidence": 0.22,
+            "top_label": "cotton",
+            "second_label": "other",
+            "second_confidence": 0.20,
+            "margin": 0.02,
+        }
+        wrong_cnn = {"primary": "silk", "confidence": 0.85, "margin": 0.45}
+        with (
+            patch("clip_fallback.classify_texture_clip", return_value=abstain),
+            patch("texture._classify_mobilenet", return_value=wrong_cnn),
+        ):
+            result = classify_texture(image)
+        self.assertEqual(result["primary"], "unknown")
+        self.assertEqual(result["path"], "fashionclip")
 
 
 class PipelineTests(unittest.TestCase):
@@ -154,6 +238,8 @@ class PipelineTests(unittest.TestCase):
         self.assertIn(payload["pattern"]["primary"], PATTERN_LABELS)
         self.assertIn(classify_pattern(image)["primary"], PATTERN_LABELS)
         self.assertIn("confidence", payload["pattern"])
+        self.assertIn("path", payload["pattern"])
+        self.assertIn("crop", payload["pattern"])
         self.assertIn(
             payload["texture"]["primary"],
             (
@@ -169,6 +255,8 @@ class PipelineTests(unittest.TestCase):
             ),
         )
         self.assertIn("confidence", payload["texture"])
+        self.assertIn("path", payload["texture"])
+        self.assertIn("crop", payload["texture"])
 
     def test_each_garment_includes_type_color_pattern_and_texture(self) -> None:
         image = _canvas((250, 250, 250), 220)

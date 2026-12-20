@@ -1,16 +1,35 @@
 """Pattern label from a garment crop.
 
-When weights/pattern_mobilenet.pt is present, a fine-tuned MobileNetV3-Small
-head labels the crop. Otherwise Gabor features and the small linear head are
-used. Confidence below 0.55 returns unknown.
+Masks the garment crop when a SegFormer mask is provided so background walls,
+floors, and rugs do not vote. Abstains when the crop is mostly background.
+
+Primary scoring combines the fine-tuned MobileNetV3-Small head
+(`weights/pattern_mobilenet.pt`) with temperature-calibrated FashionCLIP
+zero-shot verification (`clip_fallback.py`), plus structural guards:
+- uniform-fabric guard prevents smooth folded solids from firing as prints;
+- multi-color-block guard prevents solid open jackets with a contrasting lining
+  or zipper from firing as `color_block`.
+Falls back to the Gabor linear head (`weights/pattern_head.npz`) when the
+MobileNet file is missing. Every response records which path ran and whether
+the crop was masked.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+from crop_utils import (
+    box_crop,
+    has_multiple_color_blocks,
+    is_uniform_fabric,
+    prepare_garment_crop,
+)
+
+logger = logging.getLogger("closette.garment.pattern")
 
 PATTERN_LABELS = (
     "solid",
@@ -29,6 +48,29 @@ PATTERN_LABELS = (
 )
 
 MIN_CONFIDENCE = 0.55
+MIN_MARGIN = 0.10
+# High-trust gate required for MobileNet to override an uncertain FashionCLIP.
+MOBILENET_SOLO_CONFIDENCE = 0.72
+MOBILENET_SOLO_MARGIN = 0.20
+# Classes where the 2-epoch frozen MobileNet head frequently false-positives on
+# indoor wrinkles, hangers, and shadows; require very high confidence or CLIP agreement.
+UNRELIABLE_CNN = frozenset(
+    {"polka_dot", "animal_print", "camouflage", "abstract_print", "floral", "other"}
+)
+MIN_UNRELIABLE_CONFIDENCE = 0.90
+PRINT_CLASSES = frozenset(
+    {
+        "striped",
+        "checked",
+        "plaid",
+        "polka_dot",
+        "floral",
+        "camouflage",
+        "animal_print",
+        "abstract_print",
+    }
+)
+
 FINE_TUNE = Path(__file__).with_name("weights") / "pattern_mobilenet.pt"
 _GABOR_CACHE: dict[tuple[int, float, float], np.ndarray] = {}
 _HEAD: dict | None = None
@@ -45,43 +87,236 @@ HEAD_CLASSES = (
 )
 
 
-def classify_pattern(image: Image.Image, *, box: list[float] | None = None) -> dict:
-    fine_tuned = _classify_finetuned(image, box)
+def classify_pattern(
+    image: Image.Image,
+    *,
+    box: list[float] | None = None,
+    mask: np.ndarray | None = None,
+) -> dict:
+    prepared = prepare_garment_crop(image, box=box, mask=mask)
+    crop_mode = "masked" if prepared.masked else "unmasked"
+
+    if prepared.mostly_background:
+        return _result(
+            "unknown",
+            0.0,
+            path="background_guard",
+            crop=crop_mode,
+            foreground_ratio=prepared.foreground_ratio,
+        )
+
+    crop = prepared.image
+    fine_tuned = _classify_finetuned_crop(crop)
+
+    from clip_fallback import classify_pattern_clip
+
+    clip = classify_pattern_clip(crop, fabric_patch=prepared.fabric_patch)
+
+    if clip is not None:
+        # 1. Both MobileNet and FashionCLIP agree on a non-unknown label.
+        if (
+            fine_tuned is not None
+            and fine_tuned["primary"] != "unknown"
+            and fine_tuned["primary"] == clip["primary"]
+        ):
+            chosen = _apply_structural_guards(
+                crop,
+                prepared.mask_crop,
+                fine_tuned["primary"],
+                fine_tuned["confidence"],
+                second_label=clip.get("second_label"),
+            )
+            return _result(
+                chosen[0],
+                chosen[1],
+                path="mobilenet",
+                crop=crop_mode,
+                foreground_ratio=prepared.foreground_ratio,
+            )
+
+        # 2. FashionCLIP is confident -> prefer it over noisy MobileNet guesses.
+        if clip["primary"] != "unknown":
+            chosen = _apply_structural_guards(
+                crop,
+                prepared.mask_crop,
+                clip["primary"],
+                clip["confidence"],
+                second_label=clip.get("second_label"),
+            )
+            return _result(
+                chosen[0],
+                chosen[1],
+                path="fashionclip",
+                crop=crop_mode,
+                foreground_ratio=prepared.foreground_ratio,
+            )
+
+        # 3. FashionCLIP abstained: allow MobileNet ONLY on high-trust reliable classes.
+        if (
+            fine_tuned is not None
+            and fine_tuned["primary"] != "unknown"
+            and fine_tuned["primary"] not in UNRELIABLE_CNN
+            and fine_tuned["confidence"] >= MOBILENET_SOLO_CONFIDENCE
+            and fine_tuned.get("margin", 0.0) >= MOBILENET_SOLO_MARGIN
+        ):
+            chosen = _apply_structural_guards(
+                crop,
+                prepared.mask_crop,
+                fine_tuned["primary"],
+                fine_tuned["confidence"],
+            )
+            return _result(
+                chosen[0],
+                chosen[1],
+                path="mobilenet",
+                crop=crop_mode,
+                foreground_ratio=prepared.foreground_ratio,
+            )
+
+        return _result(
+            "unknown",
+            clip["confidence"],
+            path="fashionclip",
+            crop=crop_mode,
+            foreground_ratio=prepared.foreground_ratio,
+        )
+
+    # FashionCLIP unavailable: MobileNet primary, Gabor fallback when .pt is missing.
     if fine_tuned is not None:
-        return fine_tuned
-    return classify_gabor(image, box=box)
+        chosen = _apply_structural_guards(
+            crop, prepared.mask_crop, fine_tuned["primary"], fine_tuned["confidence"]
+        )
+        return _result(
+            chosen[0],
+            chosen[1],
+            path="mobilenet",
+            crop=crop_mode,
+            foreground_ratio=prepared.foreground_ratio,
+        )
+
+    gabor = classify_gabor(crop)
+    return _result(
+        gabor["primary"],
+        gabor["confidence"],
+        path="gabor",
+        crop=crop_mode,
+        foreground_ratio=prepared.foreground_ratio,
+    )
 
 
-def classify_gabor(image: Image.Image, *, box: list[float] | None = None) -> dict:
-    features = texture_features(image, box=box)
+def _apply_structural_guards(
+    crop: Image.Image,
+    mask_crop: np.ndarray | None,
+    label: str,
+    confidence: float,
+    *,
+    second_label: str | None = None,
+) -> tuple[str, float]:
+    """Enforce physical visual invariants that prevent known false positives."""
+    # Guard 1: Smooth single-tone fabric should not fire as a print.
+    if label in PRINT_CLASSES and confidence < 0.78:
+        if is_uniform_fabric(crop, mask_crop):
+            if second_label == "solid" or confidence < 0.65:
+                return "solid", confidence
+            return "unknown", confidence
+
+    # Guard 2: color_block requires genuinely distinct multi-panel color regions.
+    if label == "color_block" and not has_multiple_color_blocks(crop, mask_crop):
+        if second_label == "solid":
+            return "solid", confidence
+        return "unknown", confidence
+
+    return label, confidence
+
+
+def _result(
+    primary: str,
+    confidence: float,
+    *,
+    path: str,
+    crop: str,
+    foreground_ratio: float,
+) -> dict:
+    payload = {
+        "primary": primary,
+        "confidence": round(float(confidence), 4),
+        "path": path,
+        "crop": crop,
+        "foreground_ratio": round(float(foreground_ratio), 3),
+    }
+    logger.info(
+        "pattern primary=%s confidence=%.4f path=%s crop=%s fg=%.3f",
+        payload["primary"],
+        payload["confidence"],
+        path,
+        crop,
+        payload["foreground_ratio"],
+    )
+    return payload
+
+
+def classify_gabor(
+    image: Image.Image,
+    *,
+    box: list[float] | None = None,
+    mask: np.ndarray | None = None,
+) -> dict:
+    prepared = prepare_garment_crop(image, box=box, mask=mask)
+    crop_mode = "masked" if prepared.masked else "unmasked"
+    if prepared.mostly_background:
+        return _result(
+            "unknown",
+            0.0,
+            path="background_guard",
+            crop=crop_mode,
+            foreground_ratio=prepared.foreground_ratio,
+        )
+    features = texture_features(prepared.image)
     probabilities = _predict(features)
     index = int(probabilities.argmax())
     label = HEAD_CLASSES[index]
     confidence = float(probabilities[index])
     if label == "unknown" or confidence < MIN_CONFIDENCE:
         unknown_index = HEAD_CLASSES.index("unknown")
-        return {
-            "primary": "unknown",
-            "confidence": round(float(probabilities[unknown_index]), 4),
-        }
-    return {"primary": label, "confidence": round(confidence, 4)}
+        return _result(
+            "unknown",
+            float(probabilities[unknown_index]),
+            path="gabor",
+            crop=crop_mode,
+            foreground_ratio=prepared.foreground_ratio,
+        )
+    return _result(
+        label,
+        confidence,
+        path="gabor",
+        crop=crop_mode,
+        foreground_ratio=prepared.foreground_ratio,
+    )
 
 
 def _classify_finetuned(image: Image.Image, box: list[float] | None) -> dict | None:
+    return _classify_finetuned_crop(_crop(image, box))
+
+
+def _classify_finetuned_crop(crop: Image.Image) -> dict | None:
     model, transform, labels = _load_finetuned()
     if model is None or transform is None or labels is None:
         return None
     import torch
 
-    crop = _crop(image, box)
     batch = transform(crop).unsqueeze(0)
     with torch.no_grad():
-        probabilities = torch.softmax(model(batch), dim=1)[0]
-    index = int(probabilities.argmax())
-    confidence = float(probabilities[index])
-    if confidence < MIN_CONFIDENCE:
-        return {"primary": "unknown", "confidence": round(confidence, 4)}
-    return {"primary": labels[index], "confidence": round(confidence, 4)}
+        probabilities = torch.softmax(model(batch), dim=1)[0].cpu().numpy()
+    order = np.argsort(probabilities)[::-1]
+    top = int(order[0])
+    second = int(order[1]) if len(order) > 1 else top
+    label = labels[top]
+    confidence = float(probabilities[top])
+    margin = float(probabilities[top] - probabilities[second]) if second != top else confidence
+    floor = MIN_UNRELIABLE_CONFIDENCE if label in UNRELIABLE_CNN else MIN_CONFIDENCE
+    if label == "unknown" or confidence < floor or margin < MIN_MARGIN:
+        return {"primary": "unknown", "confidence": round(confidence, 4), "margin": round(margin, 4)}
+    return {"primary": label, "confidence": round(confidence, 4), "margin": round(margin, 4)}
 
 
 def _load_finetuned():
@@ -214,11 +449,7 @@ def _gabor_kernel(shape: tuple[int, int], wavelength: float, angle_deg: float) -
 
 
 def _crop(image: Image.Image, box: list[float] | None) -> Image.Image:
-    crop = image.convert("RGB")
-    if not box:
-        return crop
-    x1, y1, x2, y2 = (int(value) for value in box)
-    return crop.crop((max(0, x1), max(0, y1), max(x2, x1 + 1), max(y2, y1 + 1)))
+    return box_crop(image, box)
 
 
 def _region_split(rgb: np.ndarray) -> float:
