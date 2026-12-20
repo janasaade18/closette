@@ -45,6 +45,31 @@ Admin routes (bearer access token, `users.role = admin`):
 
 A brand owner stays `role = 'user'`. Product photos and catalog edits go through Supabase as that signed-in owner. Authenticated users cannot change `users.role`.
 
+## See it on me (outfit try-on)
+
+Users pick a top, bottom, dress and/or outer layer from their closet or the
+shop, and see the whole outfit on their own full-body photo.
+
+1. Apply `supabase/migrations/20261221_see_it_on_me.sql`. It adds
+   `users.tryon_photo_path`, the `tryon_jobs` and `tryon_cache` tables, and two
+   **private** buckets: `tryon-photos` and `tryon-results`.
+2. Start the worker in `tryon/` (see `tryon/README.md`). Without a GPU, run it
+   with `TRYON_ENGINE=mock`.
+3. Set `TRYON_WORKER_URL` (and `TRYON_WORKER_KEY` if the worker has
+   `TRYON_API_KEY`) in `.env`, then start this API.
+
+Routes (bearer access token of any signed-in user):
+
+- `GET /tryon/photo`, `POST /tryon/photo` (multipart `file`), `DELETE /tryon/photo`
+- `POST /tryon/jobs` with `{ "pieces": [{ "source": "closet" | "shop", "id": "<uuid>" }] }`
+- `GET /tryon/jobs/:jobId` for progress and the result URL
+- `GET /tryon/jobs` for the gallery of finished looks
+
+The worker dresses one garment per call: bottom first, then top or dress, then
+the outer layer. Every step is cached against the photo, the garments applied so
+far and the worker's model version, so changing only the jacket costs one GPU
+run. Jobs run one at a time, and a user can have one look in progress at once.
+
 ## Project setup
 
 ```bash

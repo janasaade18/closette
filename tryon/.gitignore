@@ -1,0 +1,5 @@
+CatVTON/
+__pycache__/
+.venv/
+*.png
+!tests/fixtures/*.png
