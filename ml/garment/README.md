@@ -18,6 +18,15 @@ python -m pip install -r requirements.txt
 
 FashionCLIP and SegFormer are already in `weights/fashion-clip` and `weights/segformer`. Pull those folders with Git LFS. Do not download them again. `prefetch.py` is only for replacing those copies.
 
+BiRefNet, which draws closet cutout edges, is not in git. Download it once:
+
+```bash
+python prefetch.py --birefnet          # BiRefNet_lite, fine on a laptop CPU
+python prefetch.py --birefnet --full   # full BiRefNet, for a GPU; then set CLOSETTE_BIREFNET=full
+```
+
+Without it, saving still works with the old SegFormer cutout.
+
 Detector training also needs `ultralytics`. It is not required to run the API.
 
 ## Run the API
@@ -51,7 +60,37 @@ python -m quality.cli photo.jpg --mode prepare --cutout-out cutout.png
 `quality/LIGHTING.md` is the contract for the live red border. Nest routes:
 
 - `POST /garments/lighting-check` — hard lighting gate
-- `POST /garments/save` — lighting gate, classify, SegFormer RGBA cutout, Supabase insert
+- `POST /garments/save` — lighting gate, classify, RGBA cutout, Supabase insert
+
+### How the cutout is made
+
+SegFormer is a human-parsing model: it runs on a 512 x 512 copy of the photo and
+predicts on a 128 x 128 grid, so its edges are blocks of many pixels. It is good
+at saying *which* object is the garment, not at tracing its edge. The cutout
+therefore uses two models (`quality/garment_cutout.py`):
+
+1. **BiRefNet** (`quality/matting.py`) predicts a soft alpha matte at 1024 px,
+   built for precise background removal.
+2. **SegFormer picks the garment.** For flat-lay, hanger and mannequin photos,
+   the matte's connected pieces that overlap SegFormer's garment are kept whole,
+   so a sleeve SegFormer mislabelled is not cut off. For worn photos (a face or
+   hair in frame), SegFormer's garment class is snapped to the real edge with a
+   colour-palette band and a guided filter, so arms and the face are removed.
+3. **Edge colours are cleaned** (`estimate_foreground`, Forte & Pitie 2021)
+   instead of blurring, so there is no halo of the old background.
+4. **Retake tips** come back as `cutout_warnings`: `cut_off` (garment touches
+   the photo edge), `busy_background` (uncertain edges), `worn`.
+
+`cutout_method` in the response says which path ran (`birefnet-lite`,
+`birefnet-full` or `segformer-legacy`).
+
+To compare old and new cutouts on the test photos:
+
+```bash
+python -m quality.compare_cutouts        # writes runs/cutout-compare/
+```
+
+The navy column of each contact sheet shows halos that a checkerboard hides.
 
 Apply `supabase/migrations/20261107_garments_wardrobe.sql` and create the `wardrobe-images` bucket before save works.
 
@@ -115,3 +154,4 @@ The tests inject a fake classifier and a fake mask. They do not download weights
 | `CLOSETTE_CLASSIFIER=fashion-clip` | Force zero-shot, even if a checkpoint exists |
 | `CLOSETTE_CLASSIFIER=mobilenet` | Require `weights/classifier.pt` |
 | `CLOSETTE_SEGMENTER=none` | Classify the full frame and return a null box and mask |
+| `CLOSETTE_BIREFNET=lite` | Cutout matte model: `lite` (default) or `full` |

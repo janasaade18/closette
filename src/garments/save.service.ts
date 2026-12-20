@@ -44,6 +44,10 @@ type PreparePayload = {
     texture?: unknown;
   }>;
   cutout_path?: string | null;
+  /** birefnet-lite | birefnet-full | segformer-legacy */
+  cutout_method?: string;
+  /** Retake tips: cut_off, busy_background, worn. */
+  cutout_warnings?: string[];
   model_version?: string;
   type_model_version?: string;
 };
@@ -149,6 +153,8 @@ export class SaveGarmentService {
         status: 'saved',
         garment: saved,
         lighting: prepared.lighting,
+        cutout_method: prepared.cutout_method ?? null,
+        cutout_warnings: prepared.cutout_warnings ?? [],
       };
     } finally {
       await rm(directory, { recursive: true, force: true });

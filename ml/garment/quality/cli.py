@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from quality.cutout import rgba_cutout
+from quality.garment_cutout import build_cutout
 from quality.lighting import score_lighting
 
 GARMENT_ROOT = Path(__file__).resolve().parents[1]
@@ -82,16 +82,25 @@ def main() -> None:
 
     item = _item_from_type(typed)
     garment = _describe(image, item, args.k)
-    # Prefer a fresh full-res SegFormer mask (no RLE round-trip) for cutouts.
-    mask = _full_resolution_cutout_mask(image)
-    if mask is None:
+    # SegFormer decides which object is the garment; BiRefNet draws its edge.
+    localization = _full_resolution_localization(image)
+    if localization is not None:
+        mask, label_map, core = localization.mask, localization.label_map, localization.core_mask()
+    else:
         mask = item.get("mask")
         mask = mask if hasattr(mask, "shape") else None
-    cutout = rgba_cutout(image, mask, box=garment.get("box"))
+        label_map, core = None, None
+    cutout = build_cutout(
+        image,
+        garment_mask=mask,
+        label_map=label_map,
+        garment_core=core,
+        box=garment.get("box"),
+    )
     cutout_path = args.cutout_out
     if cutout_path is None:
         cutout_path = args.image.with_name("cutout.png")
-    cutout.save(cutout_path, "PNG")
+    cutout.image.save(cutout_path, "PNG")
 
     print(
         json.dumps(
@@ -101,6 +110,8 @@ def main() -> None:
                 "lighting": lighting,
                 "garments": [garment],
                 "cutout_path": str(cutout_path),
+                "cutout_method": cutout.method,
+                "cutout_warnings": cutout.warnings,
                 "model_version": "color-pattern-v1",
                 "type_model_version": typed.get("model_version"),
             },
@@ -110,17 +121,14 @@ def main() -> None:
     )
 
 
-def _full_resolution_cutout_mask(image: Image.Image):
-    """Run SegFormer once more for an unscaled cutout mask, or None on failure."""
+def _full_resolution_localization(image: Image.Image):
+    """Run SegFormer once more at full resolution, or None on failure."""
     try:
         if str(GARMENT_ROOT) not in sys.path:
             sys.path.insert(0, str(GARMENT_ROOT))
         from inference.localize import SegFormerSegmenter
 
-        localization = SegFormerSegmenter().segment(image)
-        if localization is None:
-            return None
-        return localization.mask
+        return SegFormerSegmenter().segment(image)
     except Exception:
         return None
 
