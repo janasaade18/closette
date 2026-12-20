@@ -1,0 +1,7 @@
+# Web layer + image prep. Enough to run with TRYON_ENGINE=mock on a laptop.
+fastapi==0.116.1
+uvicorn==0.35.0
+python-multipart==0.0.20
+pillow>=10.4
+numpy>=1.26
+pytest>=8.0

@@ -9,6 +9,7 @@ import { ShoesModule } from './shoes/shoes.module';
 import { BrandsModule } from './brands/brands.module';
 import { MuseModule } from './muse/muse.module';
 import { JewelryModule } from './jewelry/jewelry.module';
+import { TryOnModule } from './tryon/tryon.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { JewelryModule } from './jewelry/jewelry.module';
     BrandsModule,
     MuseModule,
     JewelryModule,
+    TryOnModule,
   ],
   controllers: [AppController],
   providers: [AppService],
