@@ -7,3 +7,8 @@ fastapi
 uvicorn
 python-multipart
 httpx
+# BiRefNet's model code (loaded with trust_remote_code) imports these.
+timm
+kornia
+einops
+huggingface_hub

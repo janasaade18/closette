@@ -1,10 +1,15 @@
-"""Refresh the FashionCLIP and SegFormer copies stored in weights/.
+"""Download model weights into weights/.
 
-Normal checkouts already have these folders. Run this only to replace them.
+FashionCLIP and SegFormer are already in git (LFS); run without flags only to
+replace them. BiRefNet, used for clean closet cutouts, is NOT in git:
+
+    python prefetch.py --birefnet            # BiRefNet_lite (default, CPU-friendly)
+    python prefetch.py --birefnet --full     # full BiRefNet, for a GPU machine
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 
 os.environ["HF_HUB_DISABLE_XET"] = "1"
@@ -25,7 +30,25 @@ SKIP = [
 ]
 
 
+def fetch_birefnet(full: bool) -> None:
+    from quality.matting import VARIANTS
+
+    repo_id, folder = VARIANTS["full" if full else "lite"]
+    snapshot_download(repo_id, local_dir=folder, ignore_patterns=SKIP)
+    print(f"saved {folder}")
+    if full:
+        print("Set CLOSETTE_BIREFNET=full in the Nest .env to use it.")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--birefnet", action="store_true", help="download BiRefNet for cutouts")
+    parser.add_argument("--full", action="store_true", help="with --birefnet: the full model instead of lite")
+    args = parser.parse_args()
+    if args.birefnet:
+        fetch_birefnet(args.full)
+        return
+
     snapshot_download(
         "patrickjohncyh/fashion-clip",
         local_dir=FASHIONCLIP_DIR,

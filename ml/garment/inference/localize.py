@@ -92,6 +92,14 @@ class Localization:
     mask: np.ndarray
     coarse_label: str
     groups: set[str]
+    # Full-resolution SegFormer labels, used by the cutout to spot a person.
+    label_map: np.ndarray | None = None
+
+    def core_mask(self) -> np.ndarray | None:
+        """The garment class alone, without the arm/leg labels kept for sleeves."""
+        if self.label_map is None:
+            return None
+        return np.isin(self.label_map, _ids_for(self.coarse_label))
 
 
 def localization_from_label_map(
@@ -128,6 +136,7 @@ def localization_from_label_map(
         mask=mask,
         coarse_label=best_name,
         groups=set(COARSE_GROUPS[best_name]),
+        label_map=label_map,
     )
 
 
