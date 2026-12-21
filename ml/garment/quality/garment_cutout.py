@@ -90,7 +90,9 @@ def build_cutout(
 ) -> CutoutResult:
     """The cutout saved to the closet, cropped to the garment with a little padding."""
     matter = matter or shared_matter()
-    if matter.available:
+    try_download = getattr(matter, "try_download", None)
+    ready = matter.available or bool(try_download and try_download())
+    if ready:
         try:
             working = limit_side(image.convert("RGB"))
             matte = matter.predict(working)
@@ -105,7 +107,10 @@ def build_cutout(
         except Exception as error:  # noqa: BLE001 - never fail a save over the matte
             log(f"BiRefNet cutout failed, using the SegFormer cutout: {error}")
     else:
-        log(f"BiRefNet weights not found in {matter.folder}; using the SegFormer cutout.")
+        log(
+            f"WARNING: BiRefNet weights not found in {matter.folder}; using the OLD SegFormer cutout. "
+            "Run `python prefetch.py --birefnet` in ml/garment."
+        )
 
     return CutoutResult(
         image=rgba_cutout(image, garment_mask, box=box),

@@ -52,6 +52,20 @@ class MissingMatter:
     folder = "nowhere"
 
 
+class DownloadingMatter(FakeMatter):
+    """Weights missing at first, then fetched by try_download."""
+
+    def __init__(self, matte):
+        super().__init__(matte)
+        self.available = False
+        self.downloads = 0
+
+    def try_download(self):
+        self.downloads += 1
+        self.available = True
+        return True
+
+
 class FilterTests(unittest.TestCase):
     def test_box_blur_keeps_flat_images_flat_up_to_the_edges(self):
         flat = np.full((20, 30), 0.4, dtype=np.float32)
@@ -196,6 +210,14 @@ class CutoutTests(unittest.TestCase):
         self.assertEqual(result.method, "birefnet-fake")
         self.assertEqual(result.image.mode, "RGBA")
         self.assertLess(result.image.size[0], 120)  # cropped to the garment
+
+    def test_build_cutout_downloads_missing_weights_first(self):
+        shape = (120, 120)
+        matte = soft_square(shape, 20, 20, 100, 100)
+        matter = DownloadingMatter(matte)
+        result = build_cutout(to_image(composite(matte)), garment_mask=matte > 0.5, label_map=None, matter=matter)
+        self.assertEqual(matter.downloads, 1)
+        self.assertEqual(result.method, "birefnet-fake")
 
     def test_build_cutout_falls_back_without_weights(self):
         image = Image.new("RGB", (40, 40), (200, 30, 30))

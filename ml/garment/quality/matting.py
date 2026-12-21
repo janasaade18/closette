@@ -6,6 +6,10 @@ needs. The weights are downloaded once by `python prefetch.py --birefnet` into
 weights/birefnet-<variant>/ and loaded from there, never from the network at
 request time.
 
+If the weights are missing, the first cutout downloads them (set
+CLOSETTE_BIREFNET_AUTO_DOWNLOAD=0 to turn that off, for example on an offline
+machine).
+
 CLOSETTE_BIREFNET picks the variant:
   lite  BiRefNet_lite, 44M parameters, fine on a laptop CPU (default)
   full  BiRefNet (Swin-L), best edges, wants a GPU
@@ -54,6 +58,23 @@ class BiRefNetMatter:
     @property
     def available(self) -> bool:
         return (self.folder / "config.json").is_file()
+
+    def try_download(self) -> bool:
+        """Fetch the weights once if they are missing. Returns True when they are ready."""
+        if self.available:
+            return True
+        if os.environ.get("CLOSETTE_BIREFNET_AUTO_DOWNLOAD", "1").strip() == "0":
+            return False
+        repo_id = VARIANTS[self.name][0]
+        try:
+            from huggingface_hub import snapshot_download
+
+            log(f"Downloading {repo_id} into {self.folder} (first cutout only, this takes a minute)...")
+            snapshot_download(repo_id, local_dir=self.folder, ignore_patterns=["*.md", ".gitattributes"])
+        except Exception as error:  # noqa: BLE001 - no network must not break saving
+            log(f"Could not download BiRefNet ({repo_id}): {error}")
+            return False
+        return self.available
 
     @property
     def model_name(self) -> str:

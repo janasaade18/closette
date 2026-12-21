@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -54,6 +55,8 @@ type PreparePayload = {
 
 @Injectable()
 export class SaveGarmentService {
+  private readonly logger = new Logger(SaveGarmentService.name);
+
   constructor(
     private readonly mlRunner: MlRunnerService,
     private readonly supabase: SupabaseService,
@@ -149,6 +152,11 @@ export class SaveGarmentService {
       };
 
       const saved = await this.supabase.insertGarment(row);
+      if (prepared.cutout_method === 'segformer-legacy') {
+        this.logger.warn(
+          'Cutout used the OLD SegFormer path because BiRefNet is unavailable. Run `python prefetch.py --birefnet` in ml/garment.',
+        );
+      }
       return {
         status: 'saved',
         garment: saved,

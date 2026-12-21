@@ -25,7 +25,10 @@ python prefetch.py --birefnet          # BiRefNet_lite, fine on a laptop CPU
 python prefetch.py --birefnet --full   # full BiRefNet, for a GPU; then set CLOSETTE_BIREFNET=full
 ```
 
-Without it, saving still works with the old SegFormer cutout.
+If you skip this, the first saved piece downloads it automatically (about a
+minute). With no network and no weights, saving falls back to the old SegFormer
+cutout and logs a WARNING; the save response then has
+`"cutout_method": "segformer-legacy"`.
 
 Detector training also needs `ultralytics`. It is not required to run the API.
 
