@@ -13,6 +13,8 @@ SegFormer still runs once, to tell the cutout which object is the garment.
 
 from __future__ import annotations
 
+import io
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +28,27 @@ GARMENT_ROOT = Path(__file__).resolve().parents[1]
 COLOR_PATTERN = GARMENT_ROOT / "color_pattern"
 MODEL_VERSION = "color-pattern-v1"
 KNOWN_FIELDS = ("category", "subcategory", "confidence", "color", "pattern", "texture")
+# Closet cutouts are shown at phone size, so 1280 px is plenty. As WebP this is
+# about 50-150 KB instead of 2-6 MB as a full-size PNG, which matters on a slow
+# connection: the cutout is uploaded to Supabase on every save and downloaded
+# again by every phone that shows the closet.
+CUTOUT_MAX_SIDE = 1280
+CUTOUT_WEBP_QUALITY = 90
+
+
+def encode_cutout(cutout: Image.Image) -> tuple[bytes, str]:
+    """The closet file for a cutout: (bytes, MIME type).
+
+    CLOSETTE_CUTOUT_FORMAT=png keeps the old full-size PNG.
+    """
+    buffer = io.BytesIO()
+    if os.environ.get("CLOSETTE_CUTOUT_FORMAT", "webp").strip().lower() == "png":
+        cutout.save(buffer, "PNG")
+        return buffer.getvalue(), "image/png"
+    image = cutout.convert("RGBA")
+    image.thumbnail((CUTOUT_MAX_SIDE, CUTOUT_MAX_SIDE), Image.Resampling.LANCZOS)
+    image.save(buffer, "WEBP", quality=CUTOUT_WEBP_QUALITY, alpha_quality=95, method=4)
+    return buffer.getvalue(), "image/webp"
 
 
 @dataclass

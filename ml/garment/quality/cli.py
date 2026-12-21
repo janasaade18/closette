@@ -43,15 +43,18 @@ def main() -> None:
     if str(GARMENT_ROOT) not in sys.path:
         sys.path.insert(0, str(GARMENT_ROOT))
     from inference.pipeline import build_default_pipeline
-    from quality.save_prep import prepare_save
+    from quality.save_prep import encode_cutout, prepare_save
 
     prepared = prepare_save(build_default_pipeline(), image, k=args.k)
     payload = prepared.payload
     payload["cutout_path"] = None
     if prepared.cutout is not None:
-        cutout_path = args.cutout_out or args.image.with_name("cutout.png")
-        prepared.cutout.save(cutout_path, "PNG")
+        data, mime = encode_cutout(prepared.cutout)
+        extension = ".png" if mime == "image/png" else ".webp"
+        cutout_path = args.cutout_out or args.image.with_name("cutout" + extension)
+        cutout_path.write_bytes(data)
         payload["cutout_path"] = str(cutout_path)
+        payload["cutout_mime"] = mime
     print(json.dumps(payload, indent=2, default=_json_default))
 
 

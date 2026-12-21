@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from inference.pipeline import GarmentPipeline
 from inference.validate import load_image
-from quality.save_prep import prepare_save
+from quality.save_prep import CUTOUT_MAX_SIDE, encode_cutout, prepare_save
 from quality.test_compose import FakeMatter
 from tests.test_pipeline import FakeClassifier, FakeSegmenter, _mask
 
@@ -91,6 +91,31 @@ class SavePrepTest(unittest.TestCase):
         self.assertEqual(prepared.payload["status"], "bad_lighting")
         self.assertIsNone(prepared.cutout)
         self.assertEqual(self.segmenter.calls, 0)
+
+
+class EncodeCutoutTest(unittest.TestCase):
+    def big_cutout(self) -> Image.Image:
+        rng = np.random.default_rng(0)
+        pixels = rng.integers(0, 255, (2000, 1500, 3), dtype=np.uint8)
+        alpha = np.zeros((2000, 1500), dtype=np.uint8)
+        alpha[100:1900, 200:1300] = 255
+        return Image.fromarray(np.dstack([pixels, alpha]), "RGBA")
+
+    def test_cutouts_are_small_webp_with_transparency(self) -> None:
+        data, mime = encode_cutout(self.big_cutout())
+        self.assertEqual(mime, "image/webp")
+        decoded = Image.open(io.BytesIO(data))
+        self.assertEqual(decoded.format, "WEBP")
+        self.assertEqual(max(decoded.size), CUTOUT_MAX_SIDE)
+        alpha = np.asarray(decoded.convert("RGBA"))[..., 3]
+        self.assertLess(alpha[5, 5], 10)
+        self.assertGreater(alpha[640, 480], 245)
+
+    def test_png_can_be_kept(self) -> None:
+        with patch.dict("os.environ", {"CLOSETTE_CUTOUT_FORMAT": "png"}):
+            data, mime = encode_cutout(self.big_cutout())
+        self.assertEqual(mime, "image/png")
+        self.assertEqual(Image.open(io.BytesIO(data)).size, (1500, 2000))
 
 
 class OrientationTest(unittest.TestCase):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import io
 import json
 import logging
 import os
@@ -20,7 +19,7 @@ from inference.contract import error_body
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
-from quality.save_prep import prepare_save
+from quality.save_prep import encode_cutout, prepare_save
 from taxonomy import MODEL_VERSION, load_taxonomy
 
 logger = logging.getLogger("closette.garment")
@@ -208,9 +207,9 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             ) from exc
         result = prepared.payload
         if prepared.cutout is not None:
-            buffer = io.BytesIO()
-            prepared.cutout.save(buffer, "PNG")
-            result["cutout_png_base64"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+            data, mime = encode_cutout(prepared.cutout)
+            result["cutout_base64"] = base64.b64encode(data).decode("ascii")
+            result["cutout_mime"] = mime
         logger.info(
             "save-prep status=%s known=%s cutout=%s",
             result["status"],
