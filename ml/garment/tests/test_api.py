@@ -85,6 +85,33 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(body["lighting"]["ok"])
         self.assertIn("too_dark", body["lighting"]["issues"])
 
+    def test_analyze_returns_type_and_appearance_in_one_response(self) -> None:
+        from inference.analyze import color_pattern_module
+
+        cp = color_pattern_module()
+        with patch.object(cp, "classify_pattern", return_value={"primary": "solid", "confidence": 0.9}), patch.object(
+            cp, "classify_texture", return_value={"primary": "denim", "confidence": 0.8}
+        ):
+            response = self.client.post(
+                "/v1/garments/analyze",
+                files={"image": ("jeans.png", self._png(), "image/png")},
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["subcategory"], "jeans")
+        self.assertTrue(body["lighting"]["ok"])
+        self.assertNotIn("mask", body)
+        self.assertEqual(body["appearance"]["garments"][0]["texture"]["primary"], "denim")
+
+    def test_analyze_bad_lighting_is_422(self) -> None:
+        client = TestClient(create_app(GarmentPipeline(Boom())))
+        response = client.post(
+            "/v1/garments/analyze",
+            files={"image": ("dark.png", self._png((10, 20, 30)), "image/png")},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"], "bad_lighting")
+
     def test_model_error_is_500(self) -> None:
         client = TestClient(create_app(GarmentPipeline(Boom())))
         response = client.post(
