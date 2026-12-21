@@ -82,6 +82,34 @@ export const AGENT_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'swap_piece',
+    description:
+      'Replace ONE piece (slot) in Today’s outfit while keeping all other pieces fixed. Use when the user asks to swap a single item (e.g. shoes, outer layer, top, bottom, dress, accessory).',
+    parameters: {
+      type: 'object',
+      properties: {
+        slot: {
+          type: 'string',
+          description: 'outer | top | bottom | dress | shoes | accessory',
+        },
+        current_piece_id: {
+          type: 'string',
+          description: 'Optional id of the piece being replaced',
+        },
+        enable_marketplace: {
+          type: 'boolean',
+          description: 'Allow choosing a replacement from the shop catalog',
+        },
+        notes: {
+          type: 'string',
+          description:
+            'Short reason or direction for the swap (e.g. warmer, dressier)',
+        },
+      },
+      required: ['slot'],
+    },
+  },
+  {
     name: 'plan_travel_pack',
     description:
       'Multi-day travel packing via Closette Muse travel pack (Phase 4). Provide destination and trip days with optional per-day occasion/weather.',
@@ -389,6 +417,239 @@ export async function executeAgentTool(input: {
           : { location: session.location ?? place },
       };
     }
+    case 'swap_piece': {
+      const rawSlot = asText(args.slot).toLowerCase();
+      const slot =
+        rawSlot === 'outerwear' || rawSlot === 'outer'
+          ? 'outer'
+          : rawSlot === 'footwear' || rawSlot === 'shoes'
+            ? 'shoes'
+            : rawSlot === 'one_piece' ||
+                rawSlot === 'one-piece' ||
+                rawSlot === 'dress'
+              ? 'dress'
+              : rawSlot === 'bottoms' || rawSlot === 'bottom'
+                ? 'bottom'
+                : rawSlot === 'accessories' ||
+                    rawSlot === 'accessory' ||
+                    rawSlot === 'bag'
+                  ? 'accessory'
+                  : 'top';
+
+      const slotToRole: Record<string, string> = {
+        outer: 'outerwear',
+        top: 'top',
+        bottom: 'bottom',
+        dress: 'one_piece',
+        shoes: 'footwear',
+        accessory: 'accessory',
+      };
+      const slotCategories: Record<string, string[]> = {
+        outer: ['outerwear'],
+        top: ['tops'],
+        bottom: ['bottoms'],
+        dress: ['one-piece', 'dresses'],
+        shoes: ['footwear', 'shoes'],
+        accessory: ['accessories', 'bags'],
+      };
+
+      const dailyOutfitCtx =
+        typeof session.context.dailyOutfit === 'object' &&
+        session.context.dailyOutfit
+          ? (session.context.dailyOutfit as {
+              recommendationId?: string;
+              outfitId?: string;
+              pieces?: Array<{ id?: string; slot?: string; name?: string }>;
+            })
+          : null;
+      const basePieces = Array.isArray(dailyOutfitCtx?.pieces)
+        ? dailyOutfitCtx.pieces.filter((p) => typeof p?.id === 'string')
+        : [];
+
+      const existingForSlot = basePieces.find((p) => p.slot === slot);
+      const excludeId =
+        asText(args.current_piece_id) || asText(existingForSlot?.id);
+      const enableMarket =
+        args.enable_marketplace === true ||
+        session.context.enableMarketplace === true;
+
+      const wantedCats = slotCategories[slot] ?? ['tops'];
+      const wardrobeCandidates = session.wardrobe.filter((item) => {
+        const id = asText(item.id);
+        if (!id || id === excludeId) return false;
+        const cat = asText(item.category).toLowerCase();
+        return wantedCats.includes(cat);
+      });
+
+      const marketCandidates = enableMarket
+        ? (session.marketplaceProducts ?? []).filter((item) => {
+            const id = asText(item.id);
+            if (!id || id === excludeId) return false;
+            const cat = asText(item.category).toLowerCase();
+            return wantedCats.includes(cat);
+          })
+        : [];
+
+      let replacement: Record<string, unknown> | null = null;
+      let replacementSource: 'wardrobe' | 'marketplace' = 'wardrobe';
+
+      // Ask Muse recommend with the current piece excluded to prefer a ranked compatible piece.
+      if (wardrobeCandidates.length > 0 || marketCandidates.length > 0) {
+        const weatherCtx =
+          typeof session.context.weather === 'object' && session.context.weather
+            ? (session.context.weather as Record<string, unknown>)
+            : {};
+        try {
+          const rec = await muse.recommend({
+            user_id: session.userId,
+            wardrobe: session.wardrobe,
+            occasion: session.context.occasion ?? 'casual',
+            weather: weatherCtx,
+            limit: 4,
+            profile: session.profile,
+            preferences_override: {
+              ...(session.profile ?? {}),
+              avoid_garment_ids: excludeId ? [excludeId] : [],
+            },
+            personalization: 'linucb',
+            marketplace: {
+              enabled:
+                enableMarket && Boolean(session.marketplaceProducts?.length),
+              include_mixed:
+                enableMarket && Boolean(session.marketplaceProducts?.length),
+              max_products: 48,
+            },
+            ...(enableMarket && session.marketplaceProducts?.length
+              ? { marketplace_products: session.marketplaceProducts }
+              : {}),
+          });
+          const targetRole = slotToRole[slot];
+          for (const cand of rec.recommendations ?? []) {
+            const pickedId = cand.roles?.[targetRole];
+            if (!pickedId || pickedId === excludeId) continue;
+            const fromCloset = wardrobeCandidates.find(
+              (w) => asText(w.id) === pickedId,
+            );
+            if (fromCloset) {
+              replacement = fromCloset;
+              replacementSource = 'wardrobe';
+              break;
+            }
+            const fromMarket = marketCandidates.find(
+              (m) => asText(m.id) === pickedId,
+            );
+            if (fromMarket) {
+              replacement = fromMarket;
+              replacementSource = 'marketplace';
+              break;
+            }
+          }
+        } catch {
+          // Fallback to direct compatible candidate selection below.
+        }
+      }
+
+      if (!replacement) {
+        if (wardrobeCandidates.length > 0) {
+          replacement = wardrobeCandidates[0]!;
+          replacementSource = 'wardrobe';
+        } else if (marketCandidates.length > 0) {
+          replacement = marketCandidates[0]!;
+          replacementSource = 'marketplace';
+        }
+      }
+
+      if (!replacement) {
+        return {
+          name,
+          response: {
+            ok: false,
+            message: `No other ${slot} found in ${enableMarket ? 'your closet or the shop' : 'your closet'} to swap in.`,
+          },
+        };
+      }
+
+      const replacementId = asText(replacement.id);
+      const roles: Record<string, string> = {};
+      const items: string[] = [];
+      let swapped = false;
+
+      for (const piece of basePieces) {
+        const pieceSlot = piece.slot ?? 'top';
+        const roleKey = slotToRole[pieceSlot] ?? pieceSlot;
+        if (!swapped && pieceSlot === slot) {
+          roles[roleKey] = replacementId;
+          items.push(replacementId);
+          swapped = true;
+        } else if (piece.id) {
+          roles[roleKey] = piece.id;
+          items.push(piece.id);
+        }
+      }
+      if (!swapped) {
+        roles[slotToRole[slot] ?? slot] = replacementId;
+        items.push(replacementId);
+      }
+
+      const replacementLabel = garmentLabel(replacement);
+      const marketplaceItems =
+        replacementSource === 'marketplace'
+          ? [
+              {
+                product_id: replacementId,
+                role: slotToRole[slot] ?? slot,
+                category: asText(replacement.category),
+                subcategory: asText(replacement.subcategory),
+                name: asText(replacement.name) || replacementLabel,
+                price:
+                  typeof replacement.price === 'number'
+                    ? replacement.price
+                    : undefined,
+                currency: asText(replacement.currency) || 'USD',
+                brand: asText(replacement.brand) || undefined,
+                image_url: asText(replacement.image_url) || undefined,
+              },
+            ]
+          : undefined;
+
+      const reason = `Swapped in ${replacementLabel} while keeping the rest of today's look.`;
+      const outfitId = `swap-${slot}-${replacementId.slice(0, 8)}`;
+      const recommendationId =
+        dailyOutfitCtx?.recommendationId || `daily-swap-${Date.now()}`;
+
+      return {
+        name,
+        response: {
+          ok: true,
+          swapped_slot: slot,
+          replacement_label: replacementLabel,
+          source: replacementSource,
+          kept_pieces: basePieces
+            .filter((p) => p.slot !== slot)
+            .map((p) => p.name),
+        },
+        outfitPayload: {
+          recommendationId,
+          outfit: {
+            outfit_id: outfitId,
+            items,
+            roles,
+            score: 0.9,
+            reasons: [reason],
+            reason_codes: ['swap_piece'],
+            signals_used: ['swap_piece'],
+            model_version: 'muse-swap-v1',
+            mixed: replacementSource === 'marketplace',
+            marketplace_items: marketplaceItems,
+          },
+          title: `Swapped ${slot}`,
+          score: 0.9,
+        },
+        contextPatch: {
+          lastOutfitItemIds: items,
+        },
+      };
+    }
     case 'recommend_outfits': {
       if (!session.wardrobe.length) {
         return {
@@ -425,7 +686,8 @@ export async function executeAgentTool(input: {
             ? args.condition
             : undefined;
       const enableMarket =
-        args.enable_marketplace === true &&
+        (args.enable_marketplace === true ||
+          session.context.enableMarketplace === true) &&
         Boolean(session.marketplaceProducts?.length);
 
       const body: Record<string, unknown> = {
@@ -544,7 +806,8 @@ export async function executeAgentTool(input: {
         };
       }
       const enableMarket =
-        args.enable_marketplace === true &&
+        (args.enable_marketplace === true ||
+          session.context.enableMarketplace === true) &&
         Boolean(session.marketplaceProducts?.length);
       const body: Record<string, unknown> = {
         user_id: session.userId,

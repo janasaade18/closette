@@ -34,6 +34,7 @@ How you work:
   - If active weather is already in the grounding block or get_profile_snapshot, use it for recommend_outfits — do not call get_weather with a different city.
   - Call get_weather only with no location (defaults to home) or with a city the user explicitly named for a trip.
 - For "what should I wear" / occasions: recommend_outfits with the grounded weather.
+- When a "Today's outfit" is in the session grounding block, answer specifically about THAT outfit (do not start from scratch). If the user asks to swap one piece (like shoes, coat, top, bottom, or bag), call swap_piece to change only that slot while keeping the rest of the outfit fixed.
 - For trips / destinations / packing: get_weather for the named destination if needed, then plan_travel_pack.
 - For wardrobe questions or "does A match B": get_wardrobe_snapshot first; explain using those garments only.
 - For likes/dislikes of a shown Muse outfit: submit_outfit_feedback with the Muse ids.
@@ -214,7 +215,9 @@ export class MuseChatService {
         const call = part.functionCall!;
         const name = String(call.name);
         const args = call.args ?? {};
-        if (name === 'recommend_outfits') calledRecommend = true;
+        if (name === 'recommend_outfits' || name === 'swap_piece') {
+          calledRecommend = true;
+        }
 
         let execution: ToolExecution;
         try {
@@ -458,6 +461,32 @@ export class MuseChatService {
       typeof session.context.occasion === 'string' ||
       typeof session.context.occasion === 'number'
         ? `- Occasion: ${session.context.occasion}`
+        : null,
+      (() => {
+        const daily =
+          typeof session.context.dailyOutfit === 'object' &&
+          session.context.dailyOutfit
+            ? (session.context.dailyOutfit as {
+                pieces?: Array<{
+                  id?: string;
+                  slot?: string;
+                  name?: string;
+                  source?: string;
+                }>;
+                reason?: string;
+              })
+            : null;
+        if (!daily?.pieces?.length) return null;
+        const lines = daily.pieces
+          .map(
+            (p) =>
+              `  • ${p.slot ?? 'piece'}: ${p.name ?? 'item'} (${p.source ?? 'closet'}, id=${p.id ?? ''})`,
+          )
+          .join('\n');
+        return `- Today's outfit (user is asking about this specific look — refer to it directly):\n${lines}`;
+      })(),
+      session.context.enableMarketplace === true
+        ? '- Shop mode is ON for this chat: pass enable_marketplace: true when recommending or swapping pieces.'
         : null,
       session.memorySummary
         ? `- Stylist memory summary: ${session.memorySummary}`
