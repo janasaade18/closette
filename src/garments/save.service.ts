@@ -48,8 +48,12 @@ type PreparePayload = {
     texture?: unknown;
   }>;
   cutout_path?: string | null;
-  /** From the ML service: the RGBA cutout PNG. */
+  /** From the ML service: the cutout file (WebP by default). */
+  cutout_base64?: string;
+  /** Older ML service builds sent a PNG here. */
   cutout_png_base64?: string;
+  /** image/webp or image/png; missing means PNG. */
+  cutout_mime?: string;
   /** birefnet-lite | birefnet-full | segformer-legacy */
   cutout_method?: string;
   /** Retake tips: cut_off, busy_background, worn. */
@@ -124,8 +128,9 @@ export class SaveGarmentService {
         });
       }
       let cutoutBuffer: Buffer;
-      if (prepared.cutout_png_base64) {
-        cutoutBuffer = Buffer.from(prepared.cutout_png_base64, 'base64');
+      const encoded = prepared.cutout_base64 ?? prepared.cutout_png_base64;
+      if (encoded) {
+        cutoutBuffer = Buffer.from(encoded, 'base64');
       } else if (prepared.cutout_path) {
         cutoutBuffer = await readFile(prepared.cutout_path);
       } else {
@@ -135,10 +140,14 @@ export class SaveGarmentService {
       // What the user confirmed on the upload screen wins over a fresh guess.
       const garment = { ...prepared.garments[0], ...(known ?? {}) };
       await this.supabase.ensureProfile(dto.profileId);
-      const storagePath = `${dto.profileId}/${randomUUID()}.png`;
+      const cutoutMime =
+        prepared.cutout_mime === 'image/webp' ? 'image/webp' : 'image/png';
+      const cutoutExtension = cutoutMime === 'image/webp' ? 'webp' : 'png';
+      const storagePath = `${dto.profileId}/${randomUUID()}.${cutoutExtension}`;
       const cutoutUrl = await this.supabase.uploadWardrobeCutout(
         storagePath,
         cutoutBuffer,
+        cutoutMime,
       );
 
       const row = {

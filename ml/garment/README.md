@@ -54,7 +54,11 @@ the first photo is as fast as the rest. Set `CLOSETTE_WARMUP=0` to skip that.
 `/v1/garments/classify` (type only) and Nest's `/garments/appearance` still work.
 
 `/v1/garments/save-prep` is what Nest's `/garments/save` calls: lighting,
-garment and the closet cutout (as base64 PNG) from the warm models. When Nest
+garment and the closet cutout (`cutout_base64` plus `cutout_mime`) from the
+warm models. Cutouts are WebP, at most 1280 px on the long side: about
+50-150 KB instead of a 2-6 MB full-size PNG, so saving and loading the closet
+stay quick on a slow connection. `CLOSETTE_CUTOUT_FORMAT=png` keeps the old
+full-size PNG. When Nest
 passes `known` (the type, color, pattern, texture and box the user confirmed),
 those are saved as they are and only SegFormer and BiRefNet run. If this
 service is down, Nest falls back to `python -m quality.cli --mode prepare`,

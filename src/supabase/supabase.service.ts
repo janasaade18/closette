@@ -61,12 +61,19 @@ export class SupabaseService {
     );
   }
 
-  async uploadWardrobeCutout(path: string, buffer: Buffer): Promise<string> {
+  async uploadWardrobeCutout(
+    path: string,
+    buffer: Buffer,
+    contentType = 'image/png',
+  ): Promise<string> {
     const bucket = this.getWardrobeImagesBucket();
     const { error } = await this.client.storage
       .from(bucket)
       .upload(path, buffer, {
-        contentType: 'image/png',
+        contentType,
+        // Each cutout gets a new random path and never changes, so phones can
+        // keep it for a year instead of downloading it again.
+        cacheControl: '31536000',
         upsert: false,
       });
 

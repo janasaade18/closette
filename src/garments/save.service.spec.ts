@@ -147,9 +147,8 @@ describe('SaveGarmentService', () => {
               pattern: { primary: 'solid', confidence: 0.8 },
             },
           ],
-          cutout_png_base64: Buffer.from([137, 80, 78, 71]).toString(
-            'base64',
-          ),
+          cutout_base64: Buffer.from([82, 73, 70, 70]).toString('base64'),
+          cutout_mime: 'image/webp',
           cutout_method: 'birefnet-lite',
           model_version: 'color-pattern-v1',
         }),
@@ -177,8 +176,9 @@ describe('SaveGarmentService', () => {
     const sent = (init?.body as FormData).get('known');
     expect(JSON.parse(String(sent))).not.toHaveProperty('ignored');
     expect(supabase.uploadWardrobeCutout).toHaveBeenCalledWith(
-      expect.any(String),
-      Buffer.from([137, 80, 78, 71]),
+      expect.stringMatching(/\.webp$/),
+      Buffer.from([82, 73, 70, 70]),
+      'image/webp',
     );
     expect(supabase.insertGarment).toHaveBeenCalledWith(
       expect.objectContaining({
