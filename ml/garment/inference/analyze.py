@@ -70,6 +70,8 @@ def analyze_photo(type_pipeline, photo: Image.Image, *, k: int = 6, include_embe
 
     # The mask is only needed in here; it is large, so the phone doesn't get it.
     result = {key: value for key, value in typed.items() if key != "mask"}
+    # The box is in these pixels (after the phone's rotation tag is applied).
+    result["image_size"] = [rgb.width, rgb.height]
     result["lighting"] = lighting
     result["appearance"] = appearance
     result["timing_ms"] = {
@@ -88,3 +90,9 @@ def warm_up(type_pipeline) -> None:
     box = [64.0, 48.0, 192.0, 224.0]
     cp.classify_pattern(canvas, box=box)
     cp.classify_texture(canvas, box=box)
+    # The closet cutout model, so the first save is fast too (downloads it if missing).
+    from quality.matting import shared_matter
+
+    matter = shared_matter()
+    if matter.available or matter.try_download():
+        matter.predict(canvas)

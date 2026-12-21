@@ -15,6 +15,9 @@ import { MlRunnerService } from './ml-runner.service';
 
 const GARMENT_ROOT = join(process.cwd(), 'ml', 'garment');
 const TIMEOUT_MS = 900_000;
+/** The warm garment ML service has every model loaded; a save there takes seconds. */
+const ML_SERVICE_TIMEOUT_MS = 120_000;
+const DEFAULT_ML_URL = 'http://127.0.0.1:8090';
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -45,6 +48,8 @@ type PreparePayload = {
     texture?: unknown;
   }>;
   cutout_path?: string | null;
+  /** From the ML service: the RGBA cutout PNG. */
+  cutout_png_base64?: string;
   /** birefnet-lite | birefnet-full | segformer-legacy */
   cutout_method?: string;
   /** Retake tips: cut_off, busy_background, worn. */
@@ -52,6 +57,18 @@ type PreparePayload = {
   model_version?: string;
   type_model_version?: string;
 };
+
+type KnownGarment = Partial<PreparePayload['garments'][number]>;
+
+const KNOWN_FIELDS = [
+  'category',
+  'subcategory',
+  'confidence',
+  'box',
+  'color',
+  'pattern',
+  'texture',
+] as const;
 
 @Injectable()
 export class SaveGarmentService {
@@ -77,30 +94,14 @@ export class SaveGarmentService {
       throw new BadRequestException('profileId is required');
     }
 
+    const known = this.parseAnalysis(dto.analysis);
     const directory = await mkdtemp(join(tmpdir(), 'closette-garment-save-'));
     const imagePath = join(directory, `photo${extension}`);
     const cutoutPath = join(directory, 'cutout.png');
     try {
-      await writeFile(imagePath, file.buffer);
-      const args = [
-        '-m',
-        'quality.cli',
-        imagePath,
-        '--mode',
-        'prepare',
-        '--cutout-out',
-        cutoutPath,
-      ];
-      if (dto.k != null) {
-        args.push('--k', String(dto.k));
-      }
-      const stdout = await this.mlRunner.runPython(
-        args,
-        GARMENT_ROOT,
-        TIMEOUT_MS,
-        'Garment save prep timed out',
-      );
-      const prepared = this.parse(stdout);
+      const prepared =
+        (await this.prepareWithMlService(file, extension, known, dto.k)) ??
+        (await this.prepareWithPython(file, imagePath, cutoutPath, dto.k));
 
       if (
         prepared.status === 'bad_lighting' ||
@@ -122,13 +123,18 @@ export class SaveGarmentService {
           lighting: prepared.lighting,
         });
       }
-      if (!prepared.cutout_path) {
+      let cutoutBuffer: Buffer;
+      if (prepared.cutout_png_base64) {
+        cutoutBuffer = Buffer.from(prepared.cutout_png_base64, 'base64');
+      } else if (prepared.cutout_path) {
+        cutoutBuffer = await readFile(prepared.cutout_path);
+      } else {
         throw new InternalServerErrorException('Cutout was not produced');
       }
 
-      const garment = prepared.garments[0];
+      // What the user confirmed on the upload screen wins over a fresh guess.
+      const garment = { ...prepared.garments[0], ...(known ?? {}) };
       await this.supabase.ensureProfile(dto.profileId);
-      const cutoutBuffer = await readFile(prepared.cutout_path);
       const storagePath = `${dto.profileId}/${randomUUID()}.png`;
       const cutoutUrl = await this.supabase.uploadWardrobeCutout(
         storagePath,
@@ -167,6 +173,110 @@ export class SaveGarmentService {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  }
+
+  /** The fields the app confirmed, keeping only the ones a garment row uses. */
+  private parseAnalysis(raw: string | undefined): KnownGarment | null {
+    if (!raw) {
+      return null;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new BadRequestException('analysis must be JSON');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new BadRequestException('analysis must be a JSON object');
+    }
+    const source = parsed as Record<string, unknown>;
+    const known: KnownGarment = {};
+    for (const field of KNOWN_FIELDS) {
+      if (source[field] !== undefined && source[field] !== null) {
+        (known as Record<string, unknown>)[field] = source[field];
+      }
+    }
+    if (typeof known.subcategory !== 'string' || !known.subcategory) {
+      throw new BadRequestException('analysis.subcategory is required');
+    }
+    return known;
+  }
+
+  /** Save prep in the warm ML service, or null if it can't be reached. */
+  private async prepareWithMlService(
+    file: Express.Multer.File,
+    extension: string,
+    known: KnownGarment | null,
+    k?: number,
+  ): Promise<PreparePayload | null> {
+    const mlUrl = (
+      process.env.CLOSETTE_GARMENT_ML_URL?.trim() || DEFAULT_ML_URL
+    ).replace(/\/$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ML_SERVICE_TIMEOUT_MS);
+    try {
+      const form = new FormData();
+      const blob = new Blob([new Uint8Array(file.buffer)], {
+        type: file.mimetype || 'image/jpeg',
+      });
+      form.append('image', blob, `photo${extension}`);
+      if (known) {
+        form.append('known', JSON.stringify(known));
+      }
+      if (k != null) {
+        form.append('k', String(k));
+      }
+      const response = await fetch(`${mlUrl}/v1/garments/save-prep`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        this.logger.warn(
+          `ML service save-prep returned ${response.status}; using the slow Python fallback.`,
+        );
+        return null;
+      }
+      return (await response.json()) as PreparePayload;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `ML service at ${mlUrl} unreachable (${reason}); using the slow Python fallback. ` +
+          'Start it with `python -m uvicorn inference.api:app --port 8090` in ml/garment.',
+      );
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Cold fallback: a one-off Python process that loads every model itself. */
+  private async prepareWithPython(
+    file: Express.Multer.File,
+    imagePath: string,
+    cutoutPath: string,
+    k?: number,
+  ): Promise<PreparePayload> {
+    await writeFile(imagePath, file.buffer);
+    const args = [
+      '-m',
+      'quality.cli',
+      imagePath,
+      '--mode',
+      'prepare',
+      '--cutout-out',
+      cutoutPath,
+    ];
+    if (k != null) {
+      args.push('--k', String(k));
+    }
+    const stdout = await this.mlRunner.runPython(
+      args,
+      GARMENT_ROOT,
+      TIMEOUT_MS,
+      'Garment save prep timed out',
+    );
+    return this.parse(stdout);
   }
 
   private parse(stdout: string): PreparePayload {

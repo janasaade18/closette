@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
 import os
@@ -18,6 +20,7 @@ from inference.contract import error_body
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
+from quality.save_prep import prepare_save
 from taxonomy import MODEL_VERSION, load_taxonomy
 
 logger = logging.getLogger("closette.garment")
@@ -154,6 +157,65 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             result["subcategory"],
             result["appearance"].get("status"),
             result["timing_ms"]["total"],
+        )
+        return result
+
+    @app.post("/v1/garments/save-prep")
+    async def save_prep(
+        image: UploadFile = File(...),
+        known: str | None = Form(None),
+        k: int = Form(6),
+    ) -> dict:
+        """Lighting, garment and closet cutout for /garments/save, from the warm models.
+
+        `known` is the type, color, pattern, texture and box the user confirmed
+        (JSON). With it, only SegFormer and the cutout run.
+        """
+        payload = await image.read(MAX_IMAGE_BYTES + 1)
+        try:
+            photo = load_image(payload)
+        except InvalidImage as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS.get(exc.code, 400),
+                detail=error_body(exc.code, exc.message),
+            ) from exc
+        parsed_known = None
+        if known:
+            try:
+                parsed_known = json.loads(known)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=error_body("invalid_known", "known must be JSON"),
+                ) from exc
+            if not isinstance(parsed_known, dict):
+                raise HTTPException(
+                    status_code=400,
+                    detail=error_body("invalid_known", "known must be a JSON object"),
+                )
+        try:
+            prepared = prepare_save(_pipeline(app), photo, known=parsed_known, k=k)
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=error_body("model_unavailable", str(exc)),
+            ) from exc
+        except ModelError as exc:
+            logger.exception("save-prep failed")
+            raise HTTPException(
+                status_code=500,
+                detail=error_body("model_error", str(exc)),
+            ) from exc
+        result = prepared.payload
+        if prepared.cutout is not None:
+            buffer = io.BytesIO()
+            prepared.cutout.save(buffer, "PNG")
+            result["cutout_png_base64"] = base64.b64encode(buffer.getvalue()).decode("ascii")
+        logger.info(
+            "save-prep status=%s known=%s cutout=%s",
+            result["status"],
+            parsed_known is not None,
+            result.get("cutout_method"),
         )
         return result
 

@@ -53,6 +53,16 @@ The server loads every model when it starts (about 20 s on a laptop CPU), so
 the first photo is as fast as the rest. Set `CLOSETTE_WARMUP=0` to skip that.
 `/v1/garments/classify` (type only) and Nest's `/garments/appearance` still work.
 
+`/v1/garments/save-prep` is what Nest's `/garments/save` calls: lighting,
+garment and the closet cutout (as base64 PNG) from the warm models. When Nest
+passes `known` (the type, color, pattern, texture and box the user confirmed),
+those are saved as they are and only SegFormer and BiRefNet run. If this
+service is down, Nest falls back to `python -m quality.cli --mode prepare`,
+which loads every model from scratch.
+
+Photos are rotated by their EXIF orientation tag on the way in, so boxes,
+masks and cutouts match what the phone shows.
+
 One image per request. JPEG, PNG, or WebP, up to 12 MB, at least 32 pixels on the short side. Optional query flags: `include_embedding=true`, `include_mask=false`.
 
 After warm-up, `models.classifier` is `fashion-clip` and `models.segmenter` is `segformer-b2-clothes`.

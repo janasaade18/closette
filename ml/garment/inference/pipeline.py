@@ -36,9 +36,14 @@ class GarmentPipeline:
         *,
         include_embedding: bool = False,
         include_mask: bool = True,
+        localization=None,
     ) -> dict:
+        """Pass `localization` when SegFormer already ran on this exact image."""
         started = time.perf_counter()
-        localization, segmenter_ran = self._localize(image)
+        if localization is not None:
+            segmenter_ran = True
+        else:
+            localization, segmenter_ran = self._localize(image)
         if segmenter_ran and localization is None:
             return self._blank(
                 "no_garment",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 MIN_SIDE = 32
@@ -31,7 +31,9 @@ def load_image(data: bytes, *, max_bytes: int = MAX_IMAGE_BYTES) -> Image.Image:
             "unsupported_format",
             "Use a JPEG, PNG, or WebP photograph.",
         )
-    rgb = image.convert("RGB")
+    # Phones store photos sideways plus a "rotate me" tag. Apply it, or every
+    # box, mask and cutout comes out rotated against what the user sees.
+    rgb = ImageOps.exif_transpose(image).convert("RGB")
     if min(rgb.size) < MIN_SIDE:
         raise InvalidImage("too_small", "The image is smaller than 32 pixels on one side.")
     return rgb

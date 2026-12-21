@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from color import extract_colors
 from pattern import classify_pattern
@@ -191,7 +191,7 @@ def _box(item: dict) -> list[float] | None:
 def _open(image: Image.Image | str | Path) -> Image.Image:
     if isinstance(image, Image.Image):
         return image.convert("RGB")
-    return Image.open(image).convert("RGB")
+    return ImageOps.exif_transpose(Image.open(image)).convert("RGB")
 
 
 def _primary_box(classification: dict | list | None) -> list[float] | None:
