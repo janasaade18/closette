@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from inference.analyze import BadLighting, analyze_photo, warm_up
 from inference.contract import error_body
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
@@ -29,7 +32,19 @@ HTTP_STATUS = {
 
 
 def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
-    app = FastAPI(title="Closette garment classifier", version=MODEL_VERSION)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # Load the models before the first photo arrives (about 20 s on a laptop
+        # CPU) instead of during it. CLOSETTE_WARMUP=0 skips this.
+        if app.state.pipeline is None and os.environ.get("CLOSETTE_WARMUP", "1").strip() != "0":
+            try:
+                warm_up(_pipeline(app))
+                logger.info("garment models loaded")
+            except Exception:  # noqa: BLE001 - the server should still start
+                logger.exception("warm-up failed; models will load on the first photo")
+        yield
+
+    app = FastAPI(title="Closette garment classifier", version=MODEL_VERSION, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -99,6 +114,46 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             result["status"],
             result["subcategory"],
             result["latency_ms"],
+        )
+        return result
+
+    @app.post("/v1/garments/analyze")
+    async def analyze(
+        image: UploadFile = File(...),
+        k: int = Form(6),
+    ) -> dict:
+        """Lighting, type, color, pattern and texture in one request."""
+        payload = await image.read(MAX_IMAGE_BYTES + 1)
+        try:
+            photo = load_image(payload)
+        except InvalidImage as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS.get(exc.code, 400),
+                detail=error_body(exc.code, exc.message),
+            ) from exc
+        try:
+            result = analyze_photo(_pipeline(app), photo, k=k)
+        except BadLighting as exc:
+            detail = error_body("bad_lighting", str(exc))
+            detail["lighting"] = exc.lighting
+            raise HTTPException(status_code=422, detail=detail) from exc
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=error_body("model_unavailable", str(exc)),
+            ) from exc
+        except ModelError as exc:
+            logger.exception("analyze failed")
+            raise HTTPException(
+                status_code=500,
+                detail=error_body("model_error", str(exc)),
+            ) from exc
+        logger.info(
+            "analyze status=%s subcategory=%s appearance=%s total_ms=%s",
+            result["status"],
+            result["subcategory"],
+            result["appearance"].get("status"),
+            result["timing_ms"]["total"],
         )
         return result
 

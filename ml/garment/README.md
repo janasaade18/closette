@@ -39,13 +39,23 @@ python -m uvicorn inference.api:app --host 127.0.0.1 --port 8090
 ```
 
 ```bash
-curl.exe -F "image=@photo.jpg" http://127.0.0.1:8090/v1/garments/classify
+curl.exe -F "image=@photo.jpg" http://127.0.0.1:8090/v1/garments/analyze
 curl.exe http://127.0.0.1:8090/health
 ```
 
+`/v1/garments/analyze` is what the closet upload screen calls: lighting, type,
+color, pattern and texture in one response (`appearance` holds color, pattern
+and texture). Color, pattern and texture reuse the type model's box and
+SegFormer mask. A badly lit photo returns 422 with `error: "bad_lighting"` and
+the `lighting` scores. `timing_ms` shows where the time went.
+
+The server loads every model when it starts (about 20 s on a laptop CPU), so
+the first photo is as fast as the rest. Set `CLOSETTE_WARMUP=0` to skip that.
+`/v1/garments/classify` (type only) and Nest's `/garments/appearance` still work.
+
 One image per request. JPEG, PNG, or WebP, up to 12 MB, at least 32 pixels on the short side. Optional query flags: `include_embedding=true`, `include_mask=false`.
 
-The first call loads the weights. After that, `models.classifier` is `fashion-clip` and `models.segmenter` is `segformer-b2-clothes`.
+After warm-up, `models.classifier` is `fashion-clip` and `models.segmenter` is `segformer-b2-clothes`.
 
 Classify one file without the server:
 
