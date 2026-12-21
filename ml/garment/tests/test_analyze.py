@@ -66,6 +66,7 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(garment["texture"], TEXTURE)
         self.assertIsNotNone(garment["color"])
         self.assertIn("total", result["timing_ms"])
+        self.assertEqual(result["image_size"], [100, 80])
 
     def test_appearance_uses_the_segformer_mask(self) -> None:
         analyze_photo(self.pipeline, lit_photo())

@@ -29,6 +29,10 @@ describe('SaveGarmentService', () => {
     supabase.uploadWardrobeCutout.mockReset();
     supabase.insertGarment.mockReset();
     supabase.ensureProfile.mockResolvedValue(undefined);
+    // Default: the ML service is down, so the Python fallback runs.
+    jest
+      .spyOn(global, 'fetch')
+      .mockRejectedValue(new Error('connect ECONNREFUSED'));
   });
 
   it('rejects when no garment is found and never uploads', async () => {
@@ -125,5 +129,72 @@ describe('SaveGarmentService', () => {
     expect(supabase.uploadWardrobeCutout).toHaveBeenCalled();
     expect(supabase.insertGarment).toHaveBeenCalled();
     expect(result.status).toBe('saved');
+  });
+
+  it('saves through the warm ML service and keeps what the user confirmed', async () => {
+    const runPython = jest.spyOn(mlRunner, 'runPython');
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'success',
+          lighting: { ok: true, score: 0.8, issues: [], guidance: 'ok' },
+          garments: [
+            {
+              category: 'bottoms',
+              subcategory: 'jeans',
+              confidence: 0.9,
+              box: [1, 2, 3, 4],
+              pattern: { primary: 'solid', confidence: 0.8 },
+            },
+          ],
+          cutout_png_base64: Buffer.from([137, 80, 78, 71]).toString(
+            'base64',
+          ),
+          cutout_method: 'birefnet-lite',
+          model_version: 'color-pattern-v1',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    supabase.uploadWardrobeCutout.mockResolvedValue(
+      'https://example/cutout.png',
+    );
+    supabase.insertGarment.mockResolvedValue({ id: 'garment-2' });
+
+    await service.save(file, {
+      profileId: '11111111-1111-1111-1111-111111111111',
+      analysis: JSON.stringify({
+        category: 'bottoms',
+        subcategory: 'chinos',
+        pattern: { primary: 'striped', confidence: 1 },
+        ignored: 'not a garment column',
+      }),
+    });
+
+    expect(runPython).not.toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/v1/garments/save-prep');
+    const sent = (init?.body as FormData).get('known');
+    expect(JSON.parse(String(sent))).not.toHaveProperty('ignored');
+    expect(supabase.uploadWardrobeCutout).toHaveBeenCalledWith(
+      expect.any(String),
+      Buffer.from([137, 80, 78, 71]),
+    );
+    expect(supabase.insertGarment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subcategory: 'chinos',
+        pattern: { primary: 'striped', confidence: 1 },
+        bbox: [1, 2, 3, 4],
+      }),
+    );
+  });
+
+  it('rejects analysis without a subcategory', async () => {
+    await expect(
+      service.save(file, {
+        profileId: '11111111-1111-1111-1111-111111111111',
+        analysis: JSON.stringify({ category: 'tops' }),
+      }),
+    ).rejects.toThrow('analysis.subcategory is required');
   });
 });

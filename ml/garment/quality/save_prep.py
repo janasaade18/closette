@@ -1,0 +1,144 @@
+"""Everything /garments/save needs, from one photo: lighting, garment and cutout.
+
+Runs inside the warm ML service (POST /v1/garments/save-prep) so saving
+doesn't reload FashionCLIP, SegFormer and BiRefNet for every piece. The CLI
+(`python -m quality.cli photo.jpg --mode prepare`) uses the same code as a
+cold fallback.
+
+When the app sends `known` (what the user confirmed on the upload screen),
+type, color, pattern and texture are taken from it as they are: the type and
+appearance models don't run again, and the user's edits are what gets saved.
+SegFormer still runs once, to tell the cutout which object is the garment.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
+
+from quality.garment_cutout import build_cutout
+from quality.lighting import score_lighting
+
+GARMENT_ROOT = Path(__file__).resolve().parents[1]
+COLOR_PATTERN = GARMENT_ROOT / "color_pattern"
+MODEL_VERSION = "color-pattern-v1"
+KNOWN_FIELDS = ("category", "subcategory", "confidence", "color", "pattern", "texture")
+
+
+@dataclass
+class SavePrep:
+    payload: dict
+    cutout: Image.Image | None
+
+
+def _color_pattern():
+    for folder in (str(COLOR_PATTERN), str(GARMENT_ROOT)):
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+    import pipeline as cp_pipeline
+
+    return cp_pipeline
+
+
+def _box(value) -> list[float] | None:
+    if isinstance(value, (list, tuple)) and len(value) == 4:
+        try:
+            return [float(item) for item in value]
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _color_with_hex(color):
+    """A color the user picked by name arrives without a swatch; add the palette's."""
+    if not isinstance(color, dict) or not isinstance(color.get("primary"), dict):
+        return color
+    primary = color["primary"]
+    name = primary.get("name")
+    if not name or primary.get("hex"):
+        return color
+    _color_pattern()
+    from palette import SWATCHES
+
+    if name not in SWATCHES:
+        return color
+    red, green, blue = SWATCHES[name]
+    return {**color, "primary": {**primary, "hex": f"#{red:02X}{green:02X}{blue:02X}"}}
+
+
+def _from_known(known: dict, localization) -> dict | None:
+    if not known.get("subcategory"):
+        return None
+    garment = {field: known.get(field) for field in KNOWN_FIELDS}
+    garment["color"] = _color_with_hex(garment["color"])
+    garment["group"] = garment["category"]
+    garment["type"] = garment["subcategory"]
+    box = _box(known.get("box"))
+    if box is None and localization is not None:
+        box = [float(value) for value in localization.bbox]
+    garment["box"] = box
+    return garment
+
+
+def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None, k: int = 6) -> SavePrep:
+    image = image.convert("RGB")
+    lighting = score_lighting(image)
+    if not lighting["ok"]:
+        return SavePrep(
+            {"status": "bad_lighting", "reason": "bad_lighting", "lighting": lighting, "garments": []},
+            None,
+        )
+
+    # One SegFormer pass at full resolution, shared by the type model and the cutout.
+    localization = None
+    segmenter = getattr(type_pipeline, "segmenter", None)
+    if segmenter is not None:
+        try:
+            localization = segmenter.segment(image)
+        except Exception:  # noqa: BLE001 - the cutout can still run on the box
+            localization = None
+
+    garment = _from_known(known, localization) if known else None
+    type_model_version = known.get("type_model_version") if known else None
+    if garment is None:
+        cp = _color_pattern()
+        typed = type_pipeline.predict_image(
+            image, include_embedding=False, include_mask=True, localization=localization
+        )
+        status = typed.get("status") or "unclear"
+        type_model_version = typed.get("model_version")
+        if status == "unclear" or not typed.get("bbox") or not typed.get("subcategory"):
+            return SavePrep(
+                {
+                    "status": status,
+                    "reason": typed.get("reason") or "no_garment",
+                    "lighting": lighting,
+                    "garments": [],
+                    "model_version": MODEL_VERSION,
+                    "type_model_version": type_model_version,
+                },
+                None,
+            )
+        garment = cp._describe(image, cp._item_from_type(typed), k)
+
+    if localization is not None:
+        mask, label_map, core = localization.mask, localization.label_map, localization.core_mask()
+    else:
+        mask, label_map, core = None, None, None
+    cutout = build_cutout(image, garment_mask=mask, label_map=label_map, garment_core=core, box=garment.get("box"))
+    return SavePrep(
+        {
+            "status": "success",
+            "reason": None,
+            "lighting": lighting,
+            "garments": [garment],
+            "cutout_method": cutout.method,
+            "cutout_warnings": cutout.warnings,
+            "model_version": MODEL_VERSION,
+            "type_model_version": type_model_version,
+        },
+        cutout.image,
+    )
