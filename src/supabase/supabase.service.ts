@@ -1,16 +1,49 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SupabaseClient, createClient } from '@supabase/supabase-js';
+import {
+  createResilientFetch,
+  isNetworkFailureMessage,
+} from './resilient-fetch';
 
 @Injectable()
 export class SupabaseService {
   private readonly client: SupabaseClient;
+  private readonly logger = new Logger(SupabaseService.name);
+  /** Profiles already confirmed to exist, so saves skip that round trip. */
+  private readonly knownProfiles = new Set<string>();
 
   constructor(private readonly configService: ConfigService) {
     this.client = createClient(
       this.configService.getOrThrow<string>('SUPABASE_URL'),
       this.configService.getOrThrow<string>('SUPABASE_SERVICE_ROLE_KEY'),
+      {
+        global: {
+          fetch: createResilientFetch(fetch, {
+            onGiveUp: (message) => this.logger.warn(message),
+          }),
+        },
+      },
     ) as SupabaseClient;
+  }
+
+  /**
+   * A 503 with a plain explanation when Supabase could not be reached (slow
+   * or dropped internet on this computer), otherwise a 500 as before.
+   */
+  private failure(action: string, message: string) {
+    if (isNetworkFailureMessage(message)) {
+      return new ServiceUnavailableException({
+        message: `${action}: this server could not reach Supabase. Check the internet connection on the computer running the API, then try again.`,
+        code: 'supabase_unreachable',
+      });
+    }
+    return new InternalServerErrorException(`${action}: ${message}`);
   }
 
   getClient(): SupabaseClient {
@@ -38,9 +71,7 @@ export class SupabaseService {
       });
 
     if (error) {
-      throw new InternalServerErrorException(
-        `Failed to store foot frame: ${error.message}`,
-      );
+      throw this.failure('Failed to store foot frame', error.message);
     }
 
     const { data } = this.client.storage.from(bucket).getPublicUrl(path);
@@ -78,30 +109,34 @@ export class SupabaseService {
       });
 
     if (error) {
-      throw new InternalServerErrorException(
-        `Failed to store wardrobe cutout: ${error.message}`,
-      );
+      throw this.failure('Failed to store wardrobe cutout', error.message);
     }
 
     const { data } = this.client.storage.from(bucket).getPublicUrl(path);
     return data.publicUrl;
   }
 
+  /**
+   * Creates the profile row if it is missing. An existing profile is left
+   * alone: overwriting it would reset the user's display name and role.
+   */
   async ensureProfile(profileId: string, displayName?: string | null) {
+    if (this.knownProfiles.has(profileId)) {
+      return;
+    }
     const { error } = await this.client.from('profiles').upsert(
       {
         id: profileId,
         role: 'member',
         display_name: displayName ?? null,
       },
-      { onConflict: 'id' },
+      { onConflict: 'id', ignoreDuplicates: true },
     );
 
     if (error) {
-      throw new InternalServerErrorException(
-        `Failed to ensure Closette profile: ${error.message}`,
-      );
+      throw this.failure('Failed to ensure Closette profile', error.message);
     }
+    this.knownProfiles.add(profileId);
   }
 
   async insertGarment(
@@ -114,9 +149,7 @@ export class SupabaseService {
       .single();
 
     if (response.error) {
-      throw new InternalServerErrorException(
-        `Failed to save garment: ${response.error.message}`,
-      );
+      throw this.failure('Failed to save garment', response.error.message);
     }
     return response.data as Record<string, unknown>;
   }
@@ -131,9 +164,7 @@ export class SupabaseService {
       .order('created_at', { ascending: false });
 
     if (error) {
-      throw new InternalServerErrorException(
-        `Failed to list garments: ${error.message}`,
-      );
+      throw this.failure('Failed to list garments', error.message);
     }
     return (data ?? []) as Record<string, unknown>[];
   }
@@ -147,9 +178,7 @@ export class SupabaseService {
       .maybeSingle();
 
     if (loadError) {
-      throw new InternalServerErrorException(
-        `Failed to load garment: ${loadError.message}`,
-      );
+      throw this.failure('Failed to load garment', loadError.message);
     }
     if (!existing) {
       return { deleted: false };
@@ -170,9 +199,7 @@ export class SupabaseService {
       .eq('profile_id', profileId);
 
     if (error) {
-      throw new InternalServerErrorException(
-        `Failed to delete garment: ${error.message}`,
-      );
+      throw this.failure('Failed to delete garment', error.message);
     }
     return { deleted: true };
   }
