@@ -1,3 +1,4 @@
+import { listsColor } from "../schemas/constants.js";
 /** Soft formality affinity. Hard rejects live in compatibility_rules, not here. */
 const FORMALITY_RANK = {
   casual: { casual: 1, "smart-casual": 0.75, work: 0.35, formal: 0.1, athletic: 0.7 },
@@ -18,7 +19,7 @@ export function itemPreScore(item, context, profile) {
   if (affinity != null) score += affinity;
   if (item.subcategory && profile.preferredGarmentTypes.includes(item.subcategory)) score += 1;
   if (item.category && profile.preferredGarmentTypes.includes(item.category)) score += 0.5;
-  if (item.colors.primary && profile.favoriteColors.includes(item.colors.primary)) score += 1;
+  if (listsColor(profile.favoriteColors, item.colors.primary)) score += 1;
   const temp = context.weather?.temperature_c;
   if (typeof temp === "number" && (item.temperatureMin != null || item.temperatureMax != null)) {
     const fits =
