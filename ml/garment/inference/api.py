@@ -19,6 +19,7 @@ from inference.contract import error_body
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
+from quality.product_check import SegmenterMissing, check_product
 from quality.save_prep import encode_cutout, prepare_save
 from taxonomy import MODEL_VERSION, load_taxonomy
 
@@ -215,6 +216,41 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             result["status"],
             parsed_known is not None,
             result.get("cutout_method"),
+        )
+        return result
+
+    @app.post("/v1/garments/product-check")
+    async def product_check(
+        image: UploadFile = File(...),
+        category: str | None = Form(None),
+    ) -> dict:
+        """Approve or reject a brand's product photo, and describe the product."""
+        payload = await image.read(MAX_IMAGE_BYTES + 1)
+        try:
+            photo = load_image(payload)
+        except InvalidImage as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS.get(exc.code, 400),
+                detail=error_body(exc.code, exc.message),
+            ) from exc
+        try:
+            result = check_product(_pipeline(app), photo, category=category)
+        except (ImportError, SegmenterMissing) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=error_body("model_unavailable", str(exc)),
+            ) from exc
+        except ModelError as exc:
+            logger.exception("product-check failed")
+            raise HTTPException(
+                status_code=500,
+                detail=error_body("model_error", str(exc)),
+            ) from exc
+        logger.info(
+            "product-check status=%s reasons=%s %s",
+            result["status"],
+            [reason["code"] for reason in result["reasons"]],
+            result["measures"],
         )
         return result
 

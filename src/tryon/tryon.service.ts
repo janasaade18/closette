@@ -354,7 +354,7 @@ export class TryOnService implements OnModuleInit {
       const { data, error } = await this.client
         .from('brand_products')
         .select(
-          'id, name, category, image_path, price, brand_id, is_active, brands!inner(name, is_active)',
+          'id, name, category, image_path, price, brand_id, is_active, photo_status, brands!inner(name, is_active)',
         )
         .in('id', shopIds);
       if (error) {
@@ -368,6 +368,7 @@ export class TryOnService implements OnModuleInit {
         price: number | string | null;
         brand_id: string;
         is_active: boolean;
+        photo_status: string;
         brands:
           | { name: string; is_active: boolean }
           | Array<{ name: string; is_active: boolean }>
@@ -375,7 +376,11 @@ export class TryOnService implements OnModuleInit {
       };
       for (const row of (data ?? []) as ProductRow[]) {
         const brand = Array.isArray(row.brands) ? row.brands[0] : row.brands;
-        if (!row.is_active || !brand?.is_active) {
+        if (
+          !row.is_active ||
+          row.photo_status !== 'approved' ||
+          !brand?.is_active
+        ) {
           continue; // Treated as missing below.
         }
         const slot = slotForProductCategory(row.category);
@@ -386,7 +391,7 @@ export class TryOnService implements OnModuleInit {
         }
         if (!row.image_path) {
           throw new BadRequestException(
-            `${row.name} has no photo yet, so it can't be tried on.`,
+            `${row.name}'s photo hasn't been checked yet, so it can't be tried on.`,
           );
         }
         resolved.set(`shop:${row.id}`, {

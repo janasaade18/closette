@@ -55,6 +55,14 @@ begin
   insert into public.brands (name, owner_user_id) values ('Order check rival', rival);
   insert into public.brand_products (brand_id, name, price) values (shop, 'Check shirt', 50) returning id into item;
 
+  -- With 20261224_product_photo_check.sql, only approved products can be ordered.
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'brand_products' and column_name = 'photo_status'
+  ) then
+    execute format('update public.brand_products set photo_status = ''approved'' where id = %L', item);
+  end if;
+
   -- The shopper orders exactly as the app does.
   perform order_check.act_as(shopper);
   insert into public.product_orders

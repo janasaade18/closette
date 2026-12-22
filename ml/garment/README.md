@@ -53,6 +53,11 @@ The server loads every model when it starts (about 20 s on a laptop CPU), so
 the first photo is as fast as the rest. Set `CLOSETTE_WARMUP=0` to skip that.
 `/v1/garments/classify` (type only) and Nest's `/garments/appearance` still work.
 
+`/v1/garments/product-check` is what Nest calls for every photo a brand uploads.
+It answers `approved`, `rejected` (with reasons) or `review`, and describes the
+product (type, color, pattern) for Muse. A top and a bottom on a person is a full
+outfit, so it is rejected. The rules and limits are in `quality/product_photo.py`.
+
 `/v1/garments/save-prep` is what Nest's `/garments/save` calls: lighting,
 garment and the closet cutout (`cutout_base64` plus `cutout_mime`) from the
 warm models. Cutouts are WebP, at most 1280 px on the long side: about
