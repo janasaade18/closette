@@ -35,4 +35,13 @@ export class SaveGarmentDto {
   @IsOptional()
   @IsJSON()
   analysis?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Id for the new garment, made once per photo by the app. Sending the same id again returns the saved piece instead of adding a copy.',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  saveId?: string;
 }

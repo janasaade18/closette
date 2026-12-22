@@ -228,5 +228,102 @@ class CutoutTests(unittest.TestCase):
         self.assertEqual(result.warnings, [])
 
 
+class PairTests(unittest.TestCase):
+    """Two dark slides on a light floor, as people photograph shoes."""
+
+    SHAPE = (400, 480)
+    SLIDE = np.array([0.11, 0.11, 0.13], dtype=np.float32)
+    FLOOR = np.array([0.80, 0.78, 0.74], dtype=np.float32)
+
+    def setUp(self):
+        self.left = soft_square(self.SHAPE, 60, 60, 340, 180)
+        self.right = soft_square(self.SHAPE, 60, 280, 340, 400)
+        self.both = np.clip(self.left + self.right, 0, 1)
+        self.photo = to_image(composite(self.both, fg=self.SLIDE, bg=self.FLOOR))
+        self.labels = np.zeros(self.SHAPE, dtype=np.uint8)
+        self.labels[self.left >= 0.5] = 9  # only the left shoe was recognised
+
+    def kept(self, image, shoe):
+        alpha = np.asarray(image)[..., 3] > 127
+        return float(alpha[shoe >= 0.5].mean())
+
+    def cut(self, labels, matte=None):
+        shoes = labels == 9
+        rgba, warnings = compose_cutout(
+            self.photo, self.both if matte is None else matte, shoes, labels, shoes, footwear=True
+        )
+        return rgba, warnings
+
+    def test_keeps_the_shoe_segformer_did_not_recognise(self):
+        rgba, _ = self.cut(self.labels)
+        self.assertGreater(self.kept(rgba, self.left), 0.99)
+        self.assertGreater(self.kept(rgba, self.right), 0.99)
+
+    def test_a_dark_shoe_read_as_hair_is_not_a_person(self):
+        self.labels[150:250, 300:380] = 2  # Hair
+        rgba, warnings = self.cut(self.labels)
+        self.assertGreater(self.kept(rgba, self.left), 0.99)
+        self.assertGreater(self.kept(rgba, self.right), 0.99)
+        self.assertNotIn("worn", warnings)
+
+    def test_something_else_next_to_one_shoe_is_dropped(self):
+        rgb = composite(self.both, fg=self.SLIDE, bg=self.FLOOR)
+        rgb[self.right >= 0.5] = RED  # same size, different colour
+        self.photo = to_image(rgb)
+        rgba, _ = self.cut(self.labels)
+        self.assertGreater(self.kept(rgba, self.left), 0.99)
+        self.assertLess(self.kept(rgba, self.right), 0.01)
+
+    def test_other_garments_do_not_pull_in_a_lookalike(self):
+        shirt = self.labels == 9
+        rgba, _ = compose_cutout(self.photo, self.both, shirt, self.labels * 0, shirt)
+        self.assertLess(self.kept(rgba, self.right), 0.01)
+
+    def test_looks_again_for_a_shoe_the_matte_left_out(self):
+        left, right = self.left, self.right
+
+        class OneShoeMatter(FakeMatter):
+            calls = 0
+
+            def predict(self, image):
+                self.calls += 1
+                if self.calls == 1:
+                    return left.copy()  # the full photo: only one shoe noticed
+                rgb = np.asarray(image, dtype=np.float32) / 255.0
+                return (rgb.mean(axis=2) < 0.45).astype(np.float32)
+
+        self.labels[right >= 0.5] = 10
+        matter = OneShoeMatter(left)
+        result = build_cutout(
+            self.photo, garment_mask=self.labels > 0, label_map=self.labels, matter=matter, footwear=True
+        )
+        self.assertEqual(matter.calls, 2)
+        self.assertGreater(result.image.size[0], 330)  # wide enough for both shoes
+
+    def test_lookalike_colours_do_not_bite_into_the_garment(self):
+        rgb = composite(self.both, fg=self.SLIDE, bg=self.FLOOR)
+        rng = np.random.default_rng(0)
+        rgb = np.clip(rgb + rng.normal(0, 0.03, rgb.shape), 0, 1).astype(np.float32)
+        mask = self.left >= 0.5
+        refined = compose.refine_to_edges(rgb, mask, person=self.both >= 0.5)
+        inside = compose.erode(mask, 3)  # past the photo's own soft edge
+        self.assertGreater(float((refined[inside] > 0.5).mean()), 0.995)
+
+
+class WornTests(unittest.TestCase):
+    def test_hair_counts_only_next_to_arms_or_legs(self):
+        labels = np.zeros((100, 100), dtype=np.uint8)
+        labels[:20, 40:60] = 2
+        self.assertFalse(compose.looks_worn(labels))
+        labels[30:60, 20:30] = 14
+        self.assertTrue(compose.looks_worn(labels))
+
+    def test_a_printed_shoe_read_as_a_face_is_not_a_person(self):
+        labels = np.zeros((100, 100), dtype=np.uint8)
+        labels[40:50, 40:50] = 11
+        self.assertFalse(compose.looks_worn(labels, footwear=True))
+        self.assertTrue(compose.looks_worn(labels))
+
+
 if __name__ == "__main__":
     unittest.main()

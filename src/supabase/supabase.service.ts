@@ -11,6 +11,9 @@ import {
   isNetworkFailureMessage,
 } from './resilient-fetch';
 
+/** Postgres: a row with this primary key already exists. */
+const UNIQUE_VIOLATION = '23505';
+
 @Injectable()
 export class SupabaseService {
   private readonly client: SupabaseClient;
@@ -92,6 +95,7 @@ export class SupabaseService {
     );
   }
 
+  /** Uploading to the same path again replaces the file, so a retry is safe. */
   async uploadWardrobeCutout(
     path: string,
     buffer: Buffer,
@@ -102,10 +106,10 @@ export class SupabaseService {
       .from(bucket)
       .upload(path, buffer, {
         contentType,
-        // Each cutout gets a new random path and never changes, so phones can
-        // keep it for a year instead of downloading it again.
+        // Each garment has its own path and its cutout never changes, so phones
+        // can keep it for a year instead of downloading it again.
         cacheControl: '31536000',
-        upsert: false,
+        upsert: true,
       });
 
     if (error) {
@@ -139,8 +143,49 @@ export class SupabaseService {
     this.knownProfiles.add(profileId);
   }
 
+  /** One garment, only if it belongs to this profile. */
+  async findGarment(
+    id: string,
+    profileId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const { data, error } = await this.client
+      .from('garments')
+      .select('*')
+      .eq('id', id)
+      .eq('profile_id', profileId)
+      .maybeSingle<Record<string, unknown>>();
+
+    if (error) {
+      throw this.failure('Failed to look up garment', error.message);
+    }
+    return data;
+  }
+
+  async updateGarment(
+    id: string,
+    profileId: string,
+    fields: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const { data, error } = await this.client
+      .from('garments')
+      .update(fields)
+      .eq('id', id)
+      .eq('profile_id', profileId)
+      .select()
+      .single<Record<string, unknown>>();
+
+    if (error) {
+      throw this.failure('Failed to update garment', error.message);
+    }
+    return data;
+  }
+
+  /**
+   * Inserts a garment. `row.id` makes this safe to repeat: if the row is
+   * already there (an earlier try got through), that row is returned.
+   */
   async insertGarment(
-    row: Record<string, unknown>,
+    row: Record<string, unknown> & { id: string; profile_id: string },
   ): Promise<Record<string, unknown>> {
     const response = await this.client
       .from('garments')
@@ -148,6 +193,12 @@ export class SupabaseService {
       .select()
       .single();
 
+    if (response.error?.code === UNIQUE_VIOLATION) {
+      const existing = await this.findGarment(row.id, row.profile_id);
+      if (existing) {
+        return existing;
+      }
+    }
     if (response.error) {
       throw this.failure('Failed to save garment', response.error.message);
     }
