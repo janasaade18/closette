@@ -10,6 +10,13 @@ import {
 import { SupabaseService } from '../supabase/supabase.service';
 import { TryOnPieceDto } from './dto/tryon.dto';
 import {
+  encodeLook,
+  isOldLook,
+  lookPath,
+  shrinkPhoto,
+  thumbPath,
+} from './look-image';
+import {
   CLOTH_TYPE_BY_SLOT,
   ResolvedPiece,
   orderForTryOn,
@@ -25,11 +32,9 @@ export const TRYON_PHOTOS_BUCKET = 'tryon-photos';
 export const TRYON_RESULTS_BUCKET = 'tryon-results';
 const BRAND_IMAGES_BUCKET = 'brand-product-images';
 const SIGNED_URL_SECONDS = 60 * 60;
-const PHOTO_TYPES: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+/** File names change with their content, so phones can keep them for good. */
+const CACHE_SECONDS = '31536000';
 
 type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 
@@ -67,6 +72,8 @@ export type TryOnJobView = {
   currentPiece: TryOnPieceView | null;
   pieces: TryOnPieceView[];
   resultUrl: string | null;
+  /** A small copy for lists. Null for looks that don't have one yet. */
+  thumbUrl: string | null;
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
@@ -87,6 +94,8 @@ export class TryOnService implements OnModuleInit {
   private readonly logger = new Logger(TryOnService.name);
   /** One GPU: jobs run one after another, in the order they were created. */
   private queue: Promise<void> = Promise.resolve();
+  /** Old looks being converted, so two requests don't convert the same one. */
+  private readonly converting = new Set<string>();
 
   constructor(
     private readonly supabase: SupabaseService,
@@ -128,17 +137,25 @@ export class TryOnService implements OnModuleInit {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Choose a photo to upload.');
     }
-    const extension = PHOTO_TYPES[file.mimetype];
-    if (!extension) {
+    if (!PHOTO_TYPES.has(file.mimetype)) {
       throw new BadRequestException('Use a JPEG, PNG or WebP photo.');
     }
+    const photo = await shrinkPhoto(file.buffer).catch(() => {
+      throw new BadRequestException(
+        "That photo couldn't be read. Try another one.",
+      );
+    });
 
     const previous = await this.photoPath(userId);
     // A new file name per upload, so cached try-ons of the old photo are never reused.
-    const path = `${userId}/${Date.now()}.${extension}`;
+    const path = `${userId}/${Date.now()}.webp`;
     const { error: uploadError } = await this.client.storage
       .from(TRYON_PHOTOS_BUCKET)
-      .upload(path, file.buffer, { contentType: file.mimetype, upsert: false });
+      .upload(path, photo, {
+        contentType: 'image/webp',
+        cacheControl: CACHE_SECONDS,
+        upsert: false,
+      });
     if (uploadError) {
       throw new InternalServerErrorException(
         `Could not store the photo: ${uploadError.message}`,
@@ -283,16 +300,8 @@ export class TryOnService implements OnModuleInit {
       throw new InternalServerErrorException(error.message);
     }
     const rows = (data ?? []) as JobRow[];
-    const paths = rows
-      .map((row) => row.result_path)
-      .filter((path): path is string => Boolean(path));
-    const urls = await this.signedUrls(TRYON_RESULTS_BUCKET, paths);
-    return rows.map((row) =>
-      this.toViewSync(
-        row,
-        row.result_path ? (urls.get(row.result_path) ?? null) : null,
-      ),
-    );
+    this.convertOldLooks(rows);
+    return this.toViews(rows);
   }
 
   private async resolvePieces(
@@ -458,41 +467,39 @@ export class TryOnService implements OnModuleInit {
       }
 
       if (startIndex < keys.length) {
-        let current = cachedPath
-          ? await this.download(TRYON_RESULTS_BUCKET, cachedPath)
-          : await this.download(TRYON_PHOTOS_BUCKET, job.person_photo_path);
+        // Everything is fetched at once, and each step is stored while the next
+        // one is made, so a slow connection doesn't hold up the GPU.
+        const [start, ...garments] = await Promise.all([
+          cachedPath
+            ? this.download(TRYON_RESULTS_BUCKET, cachedPath)
+            : this.download(TRYON_PHOTOS_BUCKET, job.person_photo_path),
+          ...job.pieces
+            .slice(startIndex)
+            .map((piece) => this.download(piece.imageBucket, piece.imagePath)),
+        ]);
+        let current = start;
+        const earlierSteps: Promise<unknown>[] = [];
 
         for (let index = startIndex; index < keys.length; index += 1) {
-          const piece = job.pieces[index];
-          const garment = await this.download(
-            piece.imageBucket,
-            piece.imagePath,
-          );
           current = await this.worker.step(
             current,
-            garment,
-            CLOTH_TYPE_BY_SLOT[piece.slot],
+            garments[index - startIndex],
+            CLOTH_TYPE_BY_SLOT[job.pieces[index].slot],
           );
-
-          const path = `${job.user_id}/${keys[index]}.png`;
-          const { error: uploadError } = await this.client.storage
-            .from(TRYON_RESULTS_BUCKET)
-            .upload(path, current, { contentType: 'image/png', upsert: true });
-          if (uploadError) {
-            throw new Error(
-              `Could not store the result: ${uploadError.message}`,
+          const stored = this.storeStep(job.user_id, keys[index], current);
+          if (index < keys.length - 1) {
+            // Only the cache depends on these; the look doesn't.
+            earlierSteps.push(
+              stored.catch((failure) =>
+                this.logger.warn(`Step not cached: ${String(failure)}`),
+              ),
             );
+            await this.updateJob(job.id, { completed_steps: index + 1 });
+          } else {
+            resultPath = await stored;
           }
-          await this.client
-            .from('tryon_cache')
-            .upsert(
-              { key: keys[index], user_id: job.user_id, result_path: path },
-              { onConflict: 'key' },
-            );
-
-          resultPath = path;
-          await this.updateJob(job.id, { completed_steps: index + 1 });
         }
+        await Promise.all(earlierSteps);
       }
 
       await this.updateJob(job.id, {
@@ -513,6 +520,82 @@ export class TryOnService implements OnModuleInit {
         finished_at: new Date().toISOString(),
       });
     }
+  }
+
+  /** Saves one finished step, with its small copy, and remembers it. */
+  private async storeStep(
+    userId: string,
+    key: string,
+    image: Buffer,
+  ): Promise<string> {
+    const path = lookPath(userId, key);
+    await this.uploadLook(path, image);
+    const { error } = await this.client
+      .from('tryon_cache')
+      .upsert(
+        { key, user_id: userId, result_path: path },
+        { onConflict: 'key' },
+      );
+    if (error) {
+      this.logger.warn(`Could not cache ${path}: ${error.message}`);
+    }
+    return path;
+  }
+
+  private async uploadLook(path: string, image: Buffer): Promise<void> {
+    const { full, thumb } = await encodeLook(image);
+    const bucket = this.client.storage.from(TRYON_RESULTS_BUCKET);
+    const options = {
+      contentType: 'image/webp',
+      cacheControl: CACHE_SECONDS,
+      upsert: true,
+    };
+    const uploads = await Promise.all([
+      bucket.upload(path, full, options),
+      bucket.upload(thumbPath(path), thumb, options),
+    ]);
+    const failed = uploads.find((upload) => upload.error);
+    if (failed?.error) {
+      throw new Error(`Could not store the result: ${failed.error.message}`);
+    }
+  }
+
+  /**
+   * Looks made before WebP are converted in the background the first time the
+   * gallery lists them. The PNG stays, because a phone may still be loading it.
+   */
+  private convertOldLooks(rows: JobRow[]): void {
+    const paths = [
+      ...new Set(
+        rows
+          .map((row) => row.result_path)
+          .filter((path): path is string => Boolean(path && isOldLook(path))),
+      ),
+    ].filter((path) => !this.converting.has(path));
+    if (!paths.length) return;
+    paths.forEach((path) => this.converting.add(path));
+    void (async () => {
+      for (const path of paths) {
+        try {
+          const next = path.replace(/\.png$/, '.webp');
+          await this.uploadLook(
+            next,
+            await this.download(TRYON_RESULTS_BUCKET, path),
+          );
+          for (const table of ['tryon_cache', 'tryon_jobs']) {
+            const { error } = await this.client
+              .from(table)
+              .update({ result_path: next })
+              .eq('result_path', path);
+            if (error) throw new Error(error.message);
+          }
+        } catch (failure) {
+          this.logger.warn(`Could not convert ${path}: ${String(failure)}`);
+        } finally {
+          this.converting.delete(path);
+        }
+      }
+    })();
   }
 
   private async updateJob(jobId: string, patch: Record<string, unknown>) {
@@ -575,14 +658,34 @@ export class TryOnService implements OnModuleInit {
   }
 
   private async toView(row: JobRow): Promise<TryOnJobView> {
-    const url =
-      row.status === 'succeeded' && row.result_path
-        ? await this.signedUrl(TRYON_RESULTS_BUCKET, row.result_path)
-        : null;
-    return this.toViewSync(row, url);
+    return (await this.toViews([row]))[0];
   }
 
-  private toViewSync(row: JobRow, resultUrl: string | null): TryOnJobView {
+  private async toViews(rows: JobRow[]): Promise<TryOnJobView[]> {
+    const paths = rows.flatMap((row) => {
+      if (row.status !== 'succeeded' || !row.result_path) return [];
+      return isOldLook(row.result_path)
+        ? [row.result_path]
+        : [row.result_path, thumbPath(row.result_path)];
+    });
+    const urls = await this.signedUrls(TRYON_RESULTS_BUCKET, [
+      ...new Set(paths),
+    ]);
+    return rows.map((row) => {
+      const path = row.result_path;
+      return this.toViewSync(
+        row,
+        path ? (urls.get(path) ?? null) : null,
+        path && !isOldLook(path) ? (urls.get(thumbPath(path)) ?? null) : null,
+      );
+    });
+  }
+
+  private toViewSync(
+    row: JobRow,
+    resultUrl: string | null,
+    thumbUrl: string | null,
+  ): TryOnJobView {
     const pieces = (row.pieces ?? []).map((piece) => ({
       source: piece.source,
       id: piece.id,
@@ -604,6 +707,7 @@ export class TryOnService implements OnModuleInit {
           : null,
       pieces,
       resultUrl,
+      thumbUrl,
       error: row.error,
       createdAt: row.created_at,
       finishedAt: row.finished_at,
