@@ -6,6 +6,13 @@ export class TryOnWorkerError extends Error {}
 
 export type WorkerInfo = { engine: string; version: string };
 
+export type WorkerHealth = {
+  online: boolean;
+  engine: string | null;
+  modelLoaded: boolean | null;
+  version: string | null;
+};
+
 /** HTTP client for the Python try-on worker (tryon/app.py). */
 @Injectable()
 export class TryOnWorkerClient {
@@ -20,7 +27,9 @@ export class TryOnWorkerClient {
       config.get<string>('TRYON_WORKER_URL') ?? 'http://127.0.0.1:8095'
     ).replace(/\/$/, '');
     this.apiKey = config.get<string>('TRYON_WORKER_KEY')?.trim() ?? '';
-    this.timeoutMs = Number(config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? 240_000);
+    this.timeoutMs = Number(
+      config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? 240_000,
+    );
     this.steps = Number(config.get<string>('TRYON_STEPS') ?? 50);
   }
 
@@ -43,7 +52,9 @@ export class TryOnWorkerClient {
       );
     }
     if (!response.ok) {
-      throw new TryOnWorkerError(`The try-on server answered ${response.status}.`);
+      throw new TryOnWorkerError(
+        `The try-on server answered ${response.status}.`,
+      );
     }
     const body = (await response.json()) as Partial<WorkerInfo>;
     return {
@@ -52,7 +63,53 @@ export class TryOnWorkerClient {
     };
   }
 
-  async step(person: Buffer, garment: Buffer, clothType: ClothType): Promise<Buffer> {
+  /** Non-throwing health probe for the admin try-on monitoring page. */
+  async health(): Promise<WorkerHealth> {
+    try {
+      const response = await fetch(`${this.baseUrl}/health`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) {
+        return {
+          online: false,
+          engine: null,
+          modelLoaded: null,
+          version: null,
+        };
+      }
+      const body = (await response.json()) as {
+        engine?: string;
+        version?: string;
+        model_loaded?: boolean;
+        loaded?: boolean;
+        ok?: boolean;
+      };
+      const engine = body.engine ?? null;
+      const modelLoaded =
+        typeof body.model_loaded === 'boolean'
+          ? body.model_loaded
+          : typeof body.loaded === 'boolean'
+            ? body.loaded
+            : engine === 'mock'
+              ? true
+              : null;
+      return {
+        online: true,
+        engine,
+        modelLoaded,
+        version: body.version ?? null,
+      };
+    } catch {
+      return { online: false, engine: null, modelLoaded: null, version: null };
+    }
+  }
+
+  async step(
+    person: Buffer,
+    garment: Buffer,
+    clothType: ClothType,
+  ): Promise<Buffer> {
     const form = new FormData();
     form.append('person', new Blob([new Uint8Array(person)]), 'person.png');
     form.append('garment', new Blob([new Uint8Array(garment)]), 'garment.png');
@@ -84,7 +141,9 @@ export class TryOnWorkerClient {
       } catch {
         // Keep the status text.
       }
-      throw new TryOnWorkerError(`The try-on server could not dress the photo (${detail}).`);
+      throw new TryOnWorkerError(
+        `The try-on server could not dress the photo (${detail}).`,
+      );
     }
 
     return Buffer.from(await response.arrayBuffer());

@@ -49,5 +49,13 @@ Deno.serve(async (req) => {
     .single();
   if (error) return json({ error: error.message }, 400);
 
+  await service.from('admin_audit_log').insert({
+    admin_id: callerId,
+    action: active ? 'user_activated' : 'user_deactivated',
+    target_type: 'user',
+    target_id: userId,
+    details: { email: data.email, display_name: data.display_name, active },
+  });
+
   return json({ user: data });
 });

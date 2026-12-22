@@ -39,5 +39,21 @@ Deno.serve(async (req) => {
     .eq('id', userId);
   if (flagError) return json({ error: flagError.message }, 400);
 
+  const { data: ownedBrand } = await service
+    .from('brands')
+    .select('id, name')
+    .eq('owner_user_id', userId)
+    .maybeSingle();
+
+  await service.from('admin_audit_log').insert({
+    admin_id: callerId,
+    action: ownedBrand ? 'brand_password_reset' : 'user_password_reset',
+    target_type: ownedBrand ? 'brand' : 'user',
+    target_id: ownedBrand ? ownedBrand.id : userId,
+    details: ownedBrand
+      ? { brand_name: ownedBrand.name, email: person.email }
+      : { email: person.email },
+  });
+
   return json({ userId, ownerEmail: person.email });
 });

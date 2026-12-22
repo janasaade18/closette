@@ -6,7 +6,7 @@ Deno.serve(async (req) => {
 
   const gate = await requireAdmin(req);
   if ('error' in gate) return gate.error;
-  const { service } = gate;
+  const { userId: callerId, service } = gate;
 
   const body = await req.json().catch(() => null);
   const brandId = String(body?.brandId ?? '');
@@ -21,6 +21,14 @@ Deno.serve(async (req) => {
     .maybeSingle();
   if (error) return json({ error: error.message }, 400);
   if (!data) return json({ error: 'Brand not found.' }, 404);
+
+  await service.from('admin_audit_log').insert({
+    admin_id: callerId,
+    action: active ? 'brand_activated' : 'brand_deactivated',
+    target_type: 'brand',
+    target_id: data.id,
+    details: { name: data.name, is_active: active },
+  });
 
   return json({ brand: data });
 });
