@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from PIL import Image
 
-from quality.product_photo import check_photo, is_too_dark
+from quality.product_photo import CATEGORY_GROUPS, check_photo, is_too_dark
 from quality.save_prep import _color_pattern
 
 
@@ -39,11 +39,11 @@ def check_product(type_pipeline, image: Image.Image, *, category: str | None, k:
             garment_group=typed.get("category"),
             garment_confidence=float(typed.get("confidence") or 0),
         )
-        details = _details(image, typed, k)
+        details = _details(image, typed, category, k)
     return {**decision.payload(), "details": details}
 
 
-def _details(image: Image.Image, typed: dict, k: int) -> dict | None:
+def _details(image: Image.Image, typed: dict, category: str | None, k: int) -> dict | None:
     """What Muse needs to match the piece. Missing details never block a photo."""
     if not typed.get("subcategory") or not typed.get("bbox"):
         return None
@@ -52,12 +52,15 @@ def _details(image: Image.Image, typed: dict, k: int) -> dict | None:
         garment = cp._describe(image, cp._item_from_type(typed), k)
     except Exception:  # noqa: BLE001
         garment = {}
+    expected = CATEGORY_GROUPS.get((category or "").lower())
+    agrees = expected is None or typed.get("category") in expected
     return {
         "group": typed.get("category"),
         "subcategory": typed.get("subcategory"),
         "confidence": typed.get("confidence"),
-        # "review" means the type model wasn't sure.
-        "sure": typed.get("status") == "success",
+        # "review" means the type model wasn't sure. A type from another category
+        # than the brand chose (a boot called a dress) would mislead Muse.
+        "sure": typed.get("status") == "success" and agrees,
         "color": garment.get("color"),
         "pattern": garment.get("pattern"),
     }

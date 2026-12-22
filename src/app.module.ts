@@ -7,6 +7,7 @@ import { GarmentsModule } from './garments/garments.module';
 import { BrandsModule } from './brands/brands.module';
 import { MuseModule } from './muse/muse.module';
 import { JewelryModule } from './jewelry/jewelry.module';
+import { ProductsModule } from './products/products.module';
 import { TryOnModule } from './tryon/tryon.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { TryOnModule } from './tryon/tryon.module';
     BrandsModule,
     MuseModule,
     JewelryModule,
+    ProductsModule,
     TryOnModule,
   ],
   controllers: [AppController],

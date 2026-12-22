@@ -39,6 +39,9 @@ CATEGORY_GROUPS = {
     "bottoms": {"bottoms"},
     "dresses": {"one-piece"},
     "outerwear": {"outerwear"},
+    "shoes": {"footwear"},
+    "bags": {"accessories"},
+    "accessories": {"accessories"},
 }
 
 MIN_SIDE = 500  # px, shorter side

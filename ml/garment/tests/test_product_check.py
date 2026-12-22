@@ -122,6 +122,12 @@ class CheckProductTest(unittest.TestCase):
         self.assertEqual(body["details"]["subcategory"], "t-shirt")
         self.assertEqual(body["details"]["color"]["primary"]["name"], "lime")
 
+    def test_a_type_from_another_category_is_not_trusted(self) -> None:
+        with patch("quality.product_check._color_pattern") as cp:
+            cp.return_value._describe.return_value = {}
+            self.assertTrue(self.ask(self.full(TOP), "Tops")["details"]["sure"])
+            self.assertFalse(self.ask(self.full(TOP), "Shoes")["details"]["sure"])
+
     def test_a_rejected_photo_explains_itself_and_skips_the_type_model(self) -> None:
         body = self.ask(self.full(HEAD, ARMS, TOP, TROUSERS))
         self.assertEqual(body["status"], "rejected")
