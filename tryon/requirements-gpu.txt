@@ -1,5 +1,4 @@
 # Everything CatVTON needs on a Linux GPU machine (Python 3.10).
-# modal_app.py installs this file; use it on any other GPU machine too.
 # Detectron2 is installed separately because it compiles against torch.
 torch==2.4.1
 torchvision==0.19.1

@@ -11,6 +11,51 @@ requests to dress a person in a whole outfit:
 Each step's output photo is the next step's input. Nest caches every step, so
 changing only the jacket costs one GPU run instead of three.
 
+## Free realistic try-ons (Hugging Face)
+
+No GPU and no payment card. Each garment is sent to a public copy of CatVTON on
+[Hugging Face](https://huggingface.co/docs/hub/spaces-zerogpu), which runs it on
+a shared GPU and sends the photo back.
+
+1. Make a free account at huggingface.co and confirm the email.
+2. Create a token at huggingface.co/settings/tokens with the **Read** type. Keep
+   it out of Git and chats.
+3. From this folder, on Windows (Command Prompt):
+
+   ```bat
+   python -m venv .venv
+   .venv\Scripts\activate
+   pip install -r requirements.txt
+   set TRYON_ENGINE=space
+   set HF_TOKEN=<your token>
+   ```
+
+   On macOS or Linux, use `source .venv/bin/activate` and `export` instead of
+   `set`.
+
+4. Try one garment first. It saves `result.png`:
+
+   ```bash
+   python try_one.py me.jpg top.png upper
+   ```
+
+5. Start the worker in the same window:
+
+   ```bash
+   uvicorn app:app --host 0.0.0.0 --port 8095
+   ```
+
+Limits to plan around:
+
+- A free account gets 5 minutes of GPU time a day, reset 24 hours after the
+  first use. An outfit uses one run per garment. Finished looks are cached by
+  Nest, so opening or repeating one costs nothing. **Make the demo looks the day
+  before.**
+- The Space belongs to someone else and can be slow or go offline. If it does,
+  set `TRYON_SPACE=franciszzj/Leffa` to use a different model.
+- **The user's photo leaves our server** and goes to that Space. The app has to
+  say so. Use team members' photos for testing.
+
 ## Run without a GPU (mock engine)
 
 The mock engine pastes the garment over the right body region. It looks like a
@@ -26,72 +71,9 @@ TRYON_ENGINE=mock uvicorn app:app --host 0.0.0.0 --port 8095
 
 In the Nest `.env`: `TRYON_WORKER_URL=http://127.0.0.1:8095`.
 
-## Run CatVTON on Modal (recommended)
+## Run CatVTON on our own GPU machine
 
-[Modal](https://modal.com) runs the model on a cloud GPU only while someone is
-trying clothes on, and gives the worker a fixed web address. Its Starter plan
-includes $30 of credit a month.
-
-Before you start:
-
-- **Modal needs a payment card on file before it will run a GPU**, even while
-  you are inside the free credit.
-- Set a low spend limit under Usage & Billing first, so going past the credit
-  stops the worker instead of charging the card.
-
-Setup, once, from this folder:
-
-```bash
-pip install modal -r requirements.txt
-modal setup                # opens the browser to log in
-
-# Make up a long random key. The backend uses the same one.
-modal secret create closette-tryon TRYON_API_KEY=<long random key>
-```
-
-On Windows, run `set PYTHONUTF8=1` first if a command stops with a `charmap`
-error.
-
-Try one garment before connecting the app. The first run builds the image and
-downloads the model, so it takes a while; later runs reuse it.
-
-```bash
-modal run modal_app.py --person me.jpg --garment top.png --kind upper
-```
-
-It saves `result.png`. `--kind` is `upper`, `lower`, `overall` or `outer`.
-
-Then put it online:
-
-```bash
-modal deploy modal_app.py
-```
-
-Copy the `https://...modal.run` address it prints into the Nest `.env` and
-restart the API:
-
-```
-TRYON_WORKER_URL=https://<your-workspace>--closette-tryon-web.modal.run
-TRYON_WORKER_KEY=<the same long random key>
-TRYON_WORKER_TIMEOUT_MS=420000
-```
-
-Good to know:
-
-- The GPU sleeps after 5 minutes without a try-on. The next one waits while it
-  starts and loads the model. **Before a demo, make one look** to wake it.
-- `/health` never starts the GPU, so leaving the admin portal open doesn't use
-  GPU credit. `"loaded": false` there means the GPU is asleep, not broken.
-- `TRYON_GPU=A10 modal deploy modal_app.py` uses a faster, more expensive card.
-  On Windows, run `set TRYON_GPU=A10` first.
-- After changing the model, also set a new `TRYON_MODEL_VERSION` when deploying,
-  so old cached looks aren't reused.
-- `modal app logs closette-tryon` shows errors. `modal app stop closette-tryon`
-  takes it offline.
-
-## Run CatVTON on another GPU machine
-
-Linux, Python 3.10 and an NVIDIA GPU with at least 8 GB of memory:
+For example a university lab machine: Linux, Python 3.10 and an NVIDIA GPU with at least 8 GB of memory:
 
 ```bash
 cd tryon
@@ -135,12 +117,14 @@ Returns `image/png` (768 x 1024) with headers `X-Tryon-Engine`,
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TRYON_ENGINE` | `catvton` | `catvton` or `mock` |
+| `TRYON_ENGINE` | `catvton` | `space` (free), `catvton` (own GPU) or `mock` |
+| `HF_TOKEN` | empty | Hugging Face Read token, for `space` |
+| `TRYON_SPACE` | `multimodalart/CatVTON-zerogpu` | Which Space to use; `franciszzj/Leffa` also works |
 | `CATVTON_REPO` | `./CatVTON` | Folder with CatVTON's code |
 | `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model: a folder or a Hugging Face name |
 | `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights with DensePose and SCHP: a folder or a Hugging Face name |
 | `CATVTON_PRECISION` | `bf16` | `no`, `fp16` or `bf16` |
-| `TRYON_MODEL_VERSION` | `catvton-mix-1` | Change it to invalidate Nest's cache |
+| `TRYON_MODEL_VERSION` | `catvton-mix-1`, or the Space's name | Change it to invalidate Nest's cache |
 | `TRYON_API_KEY` | empty | Shared secret with Nest |
 | `TRYON_WARM_UP` | `1` | Load the model at startup |
 

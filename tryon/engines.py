@@ -1,4 +1,5 @@
-"""Try-on engines: CatVTON on a GPU, or a mock compositor for development.
+"""Try-on engines: CatVTON on a GPU here, a free hosted model (space_engine.py),
+or a mock compositor for development.
 
 The service runs ONE garment per call. Nest chains calls to dress a person in a
 whole outfit (bottom, then top or dress, then outer layer), feeding each
@@ -98,6 +99,19 @@ class MockEngine:
 
     def describe(self) -> dict:
         return {"engine": self.name, "version": self.version, "device": "cpu"}
+
+
+def is_same_picture(result: Image.Image, path: str) -> bool:
+    """Spot the placeholder CatVTON's safety filter returns instead of a look.
+
+    Without this check it would be saved as the user's look and used as the
+    person photo for the next garment.
+    """
+    small = (48, 64)
+    with Image.open(path) as picture:
+        expected = np.asarray(picture.convert("RGB").resize(small), dtype=np.int16)
+    actual = np.asarray(result.convert("RGB").resize(small), dtype=np.int16)
+    return float(np.abs(expected - actual).mean()) < 4.0
 
 
 class CatVTONEngine:
@@ -200,20 +214,8 @@ class CatVTONEngine:
             return result
 
     def _is_blocked(self, result: Image.Image) -> bool:
-        """CatVTON's safety filter swaps the result for a placeholder picture.
-
-        Without this check the placeholder would be saved as the user's look
-        and used as the person photo for the next garment.
-        """
         path = os.path.join(self.repo, "resource", "img", "NSFW.jpg")
-        if not os.path.isfile(path):
-            return False
-        small = (48, 64)
-        placeholder = Image.open(path).convert("RGB").resize(small)
-        difference = np.asarray(placeholder, dtype=np.int16) - np.asarray(
-            result.resize(small), dtype=np.int16
-        )
-        return float(np.abs(difference).mean()) < 4.0
+        return os.path.isfile(path) and is_same_picture(result, path)
 
     def describe(self) -> dict:
         info = {
@@ -232,4 +234,10 @@ def build_engine(kind: str | None = None) -> TryOnEngine:
         return MockEngine()
     if choice == "catvton":
         return CatVTONEngine()
-    raise ValueError(f"Unknown TRYON_ENGINE {choice!r}; use catvton or mock.")
+    if choice == "space":
+        from space_engine import SpaceEngine  # noqa: PLC0415 - it imports this file
+
+        return SpaceEngine()
+    raise ValueError(
+        f"Unknown TRYON_ENGINE {choice!r}; use space, catvton or mock."
+    )
