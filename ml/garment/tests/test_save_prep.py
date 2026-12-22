@@ -73,6 +73,17 @@ class SavePrepTest(unittest.TestCase):
         self.assertEqual(garment["color"]["primary"]["name"], "burgundy")
         self.assertRegex(garment["color"]["primary"]["hex"], r"^#[0-9A-F]{6}$")
 
+    def test_an_edited_color_gets_its_family_and_shade(self) -> None:
+        def saved(primary: dict) -> dict:
+            edited = {**KNOWN, "color": {"primary": primary}}
+            payload = prepare_save(self.pipeline, photo(), known=edited).payload
+            return payload["garments"][0]["color"]["primary"]
+
+        self.assertEqual(saved({"name": "burgundy"})["family"], "red")
+        lime = saved({"family": "green", "hex": "#CFD846"})
+        self.assertEqual((lime["name"], lime["hex"]), ("lime", "#CFD846"))
+        self.assertEqual(saved({"family": "green"})["name"], "green")
+
     def test_without_known_it_classifies_with_one_segformer_pass(self) -> None:
         cp_dir = str(Path(__file__).resolve().parents[1] / "color_pattern")
         sys.path.insert(0, cp_dir)

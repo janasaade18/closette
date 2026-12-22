@@ -25,62 +25,83 @@ export const SUBCATEGORY_CATEGORY = Object.fromEntries(
   Object.entries(TAXONOMY).flatMap(([category, subs]) => subs.map((sub) => [sub, category])),
 );
 
-export const COLOR_NAMES = [
-  "black",
-  "white",
-  "off-white",
-  "grey",
-  "charcoal",
-  "red",
-  "burgundy",
-  "pink",
-  "orange",
-  "yellow",
-  "mustard",
-  "green",
-  "olive",
-  "mint",
-  "blue",
-  "navy",
-  "sky blue",
-  "purple",
-  "lavender",
-  "brown",
-  "tan",
-  "beige",
-  "cream",
-  "multicolor",
-];
+/**
+ * The family each color name belongs to. The names are the shades in
+ * ml/garment/color_pattern/color_families.json; change both together.
+ */
+export const COLOR_FAMILIES = {
+  white: "white",
+  "off-white": "white",
+  "light grey": "grey",
+  grey: "grey",
+  charcoal: "grey",
+  black: "black",
+  beige: "beige",
+  cream: "beige",
+  tan: "beige",
+  khaki: "beige",
+  brown: "brown",
+  "light brown": "brown",
+  chocolate: "brown",
+  red: "red",
+  burgundy: "red",
+  brick: "red",
+  orange: "orange",
+  rust: "orange",
+  peach: "orange",
+  coral: "orange",
+  yellow: "yellow",
+  "pale yellow": "yellow",
+  mustard: "yellow",
+  green: "green",
+  "light green": "green",
+  lime: "green",
+  mint: "green",
+  sage: "green",
+  olive: "green",
+  "dark green": "green",
+  blue: "blue",
+  "light blue": "blue",
+  denim: "blue",
+  navy: "blue",
+  teal: "blue",
+  turquoise: "blue",
+  purple: "purple",
+  lavender: "purple",
+  plum: "purple",
+  pink: "pink",
+  "light pink": "pink",
+  "hot pink": "pink",
+  "dusty pink": "pink",
+  // Saved before families existed.
+  "sky blue": "blue",
+};
+
+export const COLOR_NAMES = [...Object.keys(COLOR_FAMILIES), "multicolor"];
+
+/** "green" covers lime and olive; "lime" covers only lime. */
+export function listsColor(list, color) {
+  return Boolean(color) && (list.includes(color) || list.includes(COLOR_FAMILIES[color]));
+}
 
 /** Used only as a soft harmony bonus. Never as a reject list. */
 export const NEUTRAL_COLORS = new Set([
   "black",
   "white",
   "off-white",
+  "light grey",
   "grey",
   "charcoal",
   "beige",
   "cream",
   "tan",
+  "khaki",
+  "light brown",
   "brown",
+  "chocolate",
   "navy",
+  "denim",
 ]);
-
-export const COLOR_FAMILIES = {
-  red: "red",
-  burgundy: "red",
-  pink: "pink",
-  orange: "orange",
-  yellow: "yellow",
-  mustard: "yellow",
-  green: "green",
-  olive: "green",
-  mint: "green",
-  blue: "blue",
-  "sky blue": "blue",
-  purple: "purple",
-  lavender: "purple",
-};
 
 export const SEASONS = ["spring", "summer", "fall", "winter"];
 

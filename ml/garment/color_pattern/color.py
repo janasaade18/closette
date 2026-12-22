@@ -1,18 +1,40 @@
-"""Dominant garment colors from a crop.
+"""The colors of one garment, as a person would name them.
 
-RGB, lighting normalization, CIELAB, K-Means with lightness down-weighted,
-then a semantic color name.
+Pixels are clustered with K-Means in CIELAB, then clusters are joined back into
+fabrics: light, shadow and shine on one piece of cloth are one color, not
+three. Each fabric gets a family and a shade ("green", "lime") from palette.py,
+and fabrics in the same family are reported once.
 """
 
 from __future__ import annotations
 
-from PIL import Image
-
 import numpy as np
+from PIL import Image, ImageFilter
 
-from palette import SWATCHES
+from palette import FAMILIES
 
-MODEL_VERSION = "color-pattern-v1"
+# Lightness counts less than hue when comparing colors, because most lightness
+# differences on a garment are light and shadow.
+CLUSTER_LIGHTNESS = 0.35
+NAME_LIGHTNESS = 0.7
+# Clusters this close (after down-weighting lightness) are one fabric.
+SAME_FABRIC_DISTANCE = 12.0
+# A shadow keeps the fabric's hue and at least this share of its light.
+SHADOW_MIN_LIGHT = 0.22
+SHADOW_MAX_HUE_SHIFT = 13.0
+# Shine is the fabric mixed with white light, and only ever a small part of it.
+SHINE_MAX_SHARE = 0.16
+SAME_HUE_DEGREES = 20.0
+# A second color has to cover this much of the garment to be reported.
+MIN_SECOND_COLOR = 0.12
+MULTICOLOR_SHARE = 0.18
+
+_SAMPLES = [
+    (family, shade, sample)
+    for family, shades in FAMILIES.items()
+    for shade, samples in shades.items()
+    for sample in samples
+]
 
 
 def extract_colors(
@@ -21,7 +43,6 @@ def extract_colors(
     box: list[float] | None = None,
     mask: np.ndarray | None = None,
     k: int = 6,
-    min_proportion: float = 0.06,
     sample_cap: int = 8000,
 ) -> dict:
     if k < 5 or k > 8:
@@ -32,10 +53,10 @@ def extract_colors(
     if pixels.size == 0 or pixels.shape[0] < 2 or pixels.shape[1] < 2:
         raise ValueError("garment crop is empty")
 
-    flat = normalize_lighting(pixels).reshape(-1, 3)
+    flat = pixels.reshape(-1, 3)
     if mask is not None:
-        mask_crop = _crop_mask(mask, box, pixels.shape[0], pixels.shape[1])
-        keep = mask_crop.reshape(-1) > 0
+        mask_crop = _inner_mask(_crop_mask(mask, box, pixels.shape[0], pixels.shape[1]))
+        keep = mask_crop.reshape(-1)
         if int(keep.sum()) >= k:
             flat = flat[keep]
 
@@ -44,101 +65,144 @@ def extract_colors(
         flat = flat[rng.choice(len(flat), sample_cap, replace=False)]
 
     lab = rgb_to_lab(flat / 255.0)
-    features = np.column_stack([lab[:, 0] * 0.35, lab[:, 1], lab[:, 2]])
-    labels, centers = kmeans(features, k)
-    counts = np.bincount(labels, minlength=k).astype(np.float64)
-    order = np.argsort(counts)[::-1]
+    features = lab * np.array([CLUSTER_LIGHTNESS, 1.0, 1.0])
+    labels, _ = kmeans(features, k)
 
-    merged: dict[str, dict] = {}
-    for index in order:
-        proportion = float(counts[index] / counts.sum())
-        if proportion < min_proportion:
-            continue
-        # Recover a display color from the mean RGB of the cluster, not the
-        # down-weighted feature center.
-        rgb = flat[labels == index].mean(axis=0)
-        name = semantic_name(rgb_to_lab(rgb.reshape(1, 3) / 255.0)[0])
-        hex_color = _hex(rgb)
-        bucket = merged.get(name)
-        if bucket is None:
-            merged[name] = {"name": name, "hex": hex_color, "proportion": proportion}
+    colors: dict[str, dict] = {}
+    for members, share in _fabrics(flat, labels, k):
+        rgb = _typical_color(flat[members], lab[members, 0])
+        family, shade = name_color(rgb_to_lab(rgb.reshape(1, 3) / 255.0)[0])
+        known = colors.get(family)
+        if known is None:
+            # Largest fabric first, so it names the shade for its family.
+            colors[family] = {
+                "name": shade,
+                "family": family,
+                "hex": _hex(rgb),
+                "proportion": share,
+            }
         else:
-            bucket["proportion"] += proportion
+            known["proportion"] += share
 
-    colors = sorted(merged.values(), key=lambda item: item["proportion"], reverse=True)
-    if not colors:
-        rgb = flat.mean(axis=0)
-        name = semantic_name(rgb_to_lab(rgb.reshape(1, 3) / 255.0)[0])
-        colors = [{"name": name, "hex": _hex(rgb), "proportion": 1.0}]
-
-    total = sum(item["proportion"] for item in colors)
-    for item in colors:
+    ranked = sorted(colors.values(), key=lambda item: item["proportion"], reverse=True)
+    kept = ranked[:1] + [c for c in ranked[1:4] if c["proportion"] >= MIN_SECOND_COLOR]
+    total = sum(item["proportion"] for item in kept)
+    for item in kept:
         item["proportion"] = round(item["proportion"] / total, 4)
     # Fix rounding so proportions sum to 1.
-    drift = round(1.0 - sum(item["proportion"] for item in colors), 4)
-    colors[0]["proportion"] = round(colors[0]["proportion"] + drift, 4)
-
-    primary = colors[0]
-    secondary = [item for item in colors[1:] if item["proportion"] >= 0.08][:3]
-    is_multicolor = primary["proportion"] < 0.75 or len(secondary) >= 1 and secondary[0]["proportion"] >= 0.18
+    drift = 1.0 - sum(item["proportion"] for item in kept)
+    kept[0]["proportion"] = round(kept[0]["proportion"] + drift, 4)
 
     return {
-        "primary": primary,
-        "secondary": secondary,
-        "is_multicolor": bool(is_multicolor),
+        "primary": kept[0],
+        "secondary": kept[1:],
+        "is_multicolor": len(kept) > 1 and kept[1]["proportion"] >= MULTICOLOR_SHARE,
     }
 
 
-def normalize_lighting(rgb: np.ndarray) -> np.ndarray:
-    """Flatten shading on a single hue. Multi-color garments are left intact so a second color is not washed out."""
-    image = rgb.astype(np.float32)
-    sample = image.reshape(-1, 3)
-    if len(sample) > 2000:
-        sample = sample[:: len(sample) // 2000]
-    chroma = np.hypot(*rgb_to_lab(sample / 255.0)[:, 1:].T)
-    if float(np.std(chroma)) > 6:
-        return image
-    luminance = image.mean(axis=2)
-    radius = max(4, min(image.shape[0], image.shape[1]) // 12)
-    illumination = np.clip(_box_blur(luminance, radius), 12, None)
-    gain = np.clip(float(np.median(illumination)) / illumination, 0.55, 1.8)
-    return np.clip(image * gain[..., None], 0, 255)
+def name_color(lab: np.ndarray, family: str | None = None) -> tuple[str, str]:
+    """(family, shade) of a color. With `family`, the nearest shade inside it."""
+    distances = (((_SAMPLE_LAB - lab) * np.array([NAME_LIGHTNESS, 1.0, 1.0])) ** 2).sum(axis=1)
+    if family is not None:
+        outside = np.array([sample[0] != family for sample in _SAMPLES])
+        if outside.all():
+            raise ValueError(f"unknown color family {family!r}")
+        distances = np.where(outside, np.inf, distances)
+    best = _SAMPLES[int(distances.argmin())]
+    return best[0], best[1]
 
 
-def semantic_name(lab: np.ndarray) -> str:
-    """Low-chroma pixels stay neutral so a cool cast does not turn black into navy."""
-    chroma = float(np.hypot(lab[1], lab[2]))
-    if chroma < 14:
-        lightness = float(lab[0])
-        if lightness < 18:
-            return "black"
-        if lightness < 32:
-            return "charcoal"
-        if lightness < 62:
-            return "grey"
-        if lightness < 82:
-            return "off-white"
-        if float(lab[2]) > 8:
-            return "cream"
-        return "white"
-    return nearest_name(lab)
+def _fabrics(rgb: np.ndarray, labels: np.ndarray, k: int) -> list[tuple[np.ndarray, float]]:
+    """Group clusters that are the same cloth in different light, largest first.
+
+    Returns each fabric's pixels and its share of the garment. Shine counts
+    towards the share but not the color.
+    """
+    counts = np.bincount(labels, minlength=k)
+    fabrics: list[dict] = []
+    for index in np.argsort(counts)[::-1]:
+        if counts[index] == 0:
+            continue
+        members = labels == index
+        linear = _to_linear(rgb[members] / 255.0).mean(axis=0)
+        home = next((f for f in fabrics if _same_fabric(f["linear"], linear)), None)
+        if home is None:
+            fabrics.append({"linear": linear, "members": members, "shine": 0})
+        else:
+            # The fabric keeps its main cluster's color, so joining can't chain
+            # from black through grey to white.
+            home["members"] = home["members"] | members
+    fabrics.sort(key=lambda f: int(f["members"].sum()), reverse=True)
+
+    total = len(rgb)
+    kept: list[dict] = []
+    for fabric in fabrics:
+        size = int(fabric["members"].sum())
+        glossy = next((f for f in kept if _is_shine(f["linear"], fabric["linear"])), None)
+        if glossy is not None and size <= total * SHINE_MAX_SHARE:
+            glossy["shine"] += size
+        else:
+            kept.append(fabric)
+    return [(f["members"], (int(f["members"].sum()) + f["shine"]) / total) for f in kept]
 
 
-def nearest_name(lab: np.ndarray) -> str:
-    best_name = "grey"
-    best_distance = float("inf")
-    for name, rgb in SWATCHES.items():
-        anchor = rgb_to_lab(np.array(rgb, dtype=np.float32).reshape(1, 3) / 255.0)[0]
-        distance = float(np.sum((lab - anchor) ** 2))
-        if distance < best_distance:
-            best_distance = distance
-            best_name = name
-    return best_name
+def _same_fabric(a: np.ndarray, b: np.ndarray) -> bool:
+    weights = np.array([CLUSTER_LIGHTNESS, 1.0, 1.0])
+    lab_a, lab_b = _linear_to_lab(np.stack([a, b]))
+    if float(np.linalg.norm((lab_a - lab_b) * weights)) < SAME_FABRIC_DISTANCE:
+        return True
+    light, dark = (a, b) if a @ _LUMINANCE >= b @ _LUMINANCE else (b, a)
+    share = float(dark @ _LUMINANCE) / max(float(light @ _LUMINANCE), 1e-6)
+    if share < SHADOW_MIN_LIGHT:
+        return False
+    # Relight the darker color; a shadow then lands on the lighter one.
+    lit, relit = _linear_to_lab(np.stack([light, dark / share]))
+    chroma = min(np.hypot(*lit[1:]), np.hypot(*relit[1:]))
+    if chroma < 5:
+        return False  # Greys all share one hue; only the distance above counts.
+    if chroma < 10 and _hue_gap(lit, relit) > SAME_HUE_DEGREES:
+        return False
+    # Vivid colors move further in CIELAB for the same change in light.
+    limit = max(SHADOW_MAX_HUE_SHIFT, 0.35 * chroma)
+    return float(np.hypot(*(lit - relit)[1:])) < limit
+
+
+def _is_shine(fabric: np.ndarray, other: np.ndarray) -> bool:
+    """A paler, lighter version of the same hue, like the gloss on leather."""
+    base, shine = _linear_to_lab(np.stack([fabric, other]))
+    if np.hypot(*base[1:]) < 10 or shine[0] <= base[0]:
+        return False
+    pale = np.hypot(*shine[1:])
+    return bool(pale < np.hypot(*base[1:]) and (pale < 5 or _hue_gap(base, shine) < SAME_HUE_DEGREES))
+
+
+def _hue_gap(a: np.ndarray, b: np.ndarray) -> float:
+    gap = abs(np.degrees(np.arctan2(a[2], a[1]) - np.arctan2(b[2], b[1]))) % 360
+    return float(min(gap, 360 - gap))
+
+
+def _typical_color(rgb: np.ndarray, lightness: np.ndarray) -> np.ndarray:
+    """The fabric in ordinary light: skips deep folds and bright shine."""
+    # Folds darken a pale fabric; gloss and dust lighten a dark one.
+    window = [40, 90] if np.median(lightness) > 35 else [15, 65]
+    low, high = np.percentile(lightness, window)
+    middle = (lightness >= low) & (lightness <= high)
+    return rgb[middle].mean(axis=0) if middle.any() else rgb.mean(axis=0)
+
+
+_LUMINANCE = np.array([0.2126729, 0.7151522, 0.0721750])
+
+
+def _to_linear(rgb: np.ndarray) -> np.ndarray:
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
 
 
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     """sRGB float 0–1 → CIELAB. `rgb` shape (N, 3)."""
-    linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    return _linear_to_lab(_to_linear(rgb))
+
+
+def _linear_to_lab(linear: np.ndarray) -> np.ndarray:
     matrix = np.array(
         [
             [0.4124564, 0.3575761, 0.1804375],
@@ -162,6 +226,14 @@ def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     return np.column_stack([lightness, a_star, b_star])
 
 
+def hex_to_lab(value: str) -> np.ndarray:
+    channels = [int(value[i : i + 2], 16) for i in (1, 3, 5)]
+    return rgb_to_lab(np.array([channels], dtype=np.float64) / 255.0)[0]
+
+
+_SAMPLE_LAB = np.array([hex_to_lab(sample) for _, _, sample in _SAMPLES])
+
+
 def kmeans(features: np.ndarray, k: int, steps: int = 20) -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(0)
     # Spread seeds across the sample so a flat color still converges.
@@ -179,22 +251,6 @@ def kmeans(features: np.ndarray, k: int, steps: int = 20) -> tuple[np.ndarray, n
             else:
                 centers[index] = members.mean(axis=0)
     return labels, centers
-
-
-def _box_blur(channel: np.ndarray, radius: int) -> np.ndarray:
-    padded = np.pad(channel, radius, mode="edge")
-    integral = np.pad(padded, ((1, 0), (1, 0)), mode="constant")
-    integral = np.cumsum(np.cumsum(integral, axis=0), axis=1)
-    height, width = channel.shape
-    y2 = np.arange(height) + 2 * radius
-    x2 = np.arange(width) + 2 * radius
-    total = (
-        integral[y2 + 1][:, x2 + 1]
-        - integral[np.arange(height)][:, x2 + 1]
-        - integral[y2 + 1][:, np.arange(width)]
-        + integral[np.arange(height)][:, np.arange(width)]
-    )
-    return total / float((2 * radius + 1) ** 2)
 
 
 def _crop(image: Image.Image, box: list[float] | None) -> Image.Image:
@@ -217,6 +273,17 @@ def _crop_mask(mask: np.ndarray, box: list[float] | None, height: int, width: in
         mask_image = mask_image.resize((width, height))
         mask = np.asarray(mask_image) > 0
     return mask
+
+
+def _inner_mask(mask: np.ndarray) -> np.ndarray:
+    """Trim the garment's edge, where background color bleeds in."""
+    solid = np.asarray(mask) > 0
+    size = max(3, min(solid.shape) // 60 * 2 + 1)
+    trimmed = np.asarray(
+        Image.fromarray(solid.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(size))
+    ) > 0
+    # Thin pieces (straps, belts) would vanish; keep the full mask for those.
+    return trimmed if trimmed.sum() >= solid.sum() * 0.5 else solid
 
 
 def _hex(rgb: np.ndarray) -> str:

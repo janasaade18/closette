@@ -1,57 +1,38 @@
-"""Fixed Closette color names. Anchors are sRGB; matching happens in CIELAB."""
+"""Closette's color families and the shades in each one.
+
+A garment color has two levels: a family people shop and filter by (green) and
+a shade inside it (lime). color_families.json lists sample colors for every
+shade; a color takes the family and shade of the nearest sample in CIELAB. The
+first sample of a shade is the swatch shown when there is no photo to read.
+
+The app has a copy of the same table (src/features/closet/utils/colorFamilies.ts)
+for pieces saved before families existed. Change both together; the
+"golden" test in test_color.py catches a difference.
+"""
 
 from __future__ import annotations
 
-COLOR_NAMES = (
-    "black",
-    "white",
-    "off-white",
-    "grey",
-    "charcoal",
-    "red",
-    "burgundy",
-    "pink",
-    "orange",
-    "yellow",
-    "mustard",
-    "green",
-    "olive",
-    "mint",
-    "blue",
-    "navy",
-    "sky blue",
-    "purple",
-    "lavender",
-    "brown",
-    "tan",
-    "beige",
-    "cream",
-    "multicolor",
+import json
+from pathlib import Path
+
+FAMILIES: dict[str, dict[str, list[str]]] = json.loads(
+    (Path(__file__).with_name("color_families.json")).read_text(encoding="utf-8")
 )
 
-# multicolor is a flag, not a swatch the cluster matcher may return.
-SWATCHES: dict[str, tuple[int, int, int]] = {
-    "black": (20, 20, 20),
-    "white": (250, 250, 250),
-    "off-white": (236, 232, 222),
-    "grey": (148, 148, 150),
-    "charcoal": (54, 56, 60),
-    "red": (196, 36, 42),
-    "burgundy": (110, 24, 40),
-    "pink": (232, 140, 168),
-    "orange": (220, 110, 36),
-    "yellow": (240, 210, 50),
-    "mustard": (184, 142, 42),
-    "green": (46, 130, 64),
-    "olive": (96, 102, 42),
-    "mint": (150, 210, 180),
-    "blue": (40, 90, 180),
-    "navy": (28, 42, 92),
-    "sky blue": (130, 190, 230),
-    "purple": (110, 50, 150),
-    "lavender": (190, 170, 220),
-    "brown": (110, 70, 42),
-    "tan": (184, 146, 102),
-    "beige": (214, 196, 168),
-    "cream": (245, 236, 210),
+FAMILY_NAMES: tuple[str, ...] = tuple(FAMILIES)
+SHADE_FAMILY: dict[str, str] = {
+    shade: family for family, shades in FAMILIES.items() for shade in shades
 }
+SWATCHES: dict[str, str] = {
+    shade: samples[0] for shades in FAMILIES.values() for shade, samples in shades.items()
+}
+
+# Names saved before families existed that are no longer shades themselves.
+OLD_NAMES: dict[str, str] = {"sky blue": "light blue"}
+
+
+def shade_named(name: str | None) -> str | None:
+    """The current shade for a name from the app or an older save."""
+    key = (name or "").strip().lower()
+    key = OLD_NAMES.get(key, key)
+    return key if key in SHADE_FAMILY else None
