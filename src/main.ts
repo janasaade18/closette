@@ -30,7 +30,7 @@ async function bootstrap() {
   const config = new DocumentBuilder()
     .setTitle('Closette API')
     .setDescription(
-      'Closette foot model: phone guides capture and uploads frames (markerless scale via device AR). This API plus the Python worker reconstruct the 3D foot for shoe-size fit and AR try-on. No physical calibration tools.',
+      'Closet uploads, Muse chat, outfit try-on and brand accounts for the Closette app and portals.',
     )
     .setVersion('0.1')
     .addBearerAuth()

@@ -1,7 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { handleFeedback, handleRecommend, handleTravelPack, contractBody } from "./service.js";
 import { FileMuseStore, MemoryMuseStore } from "../feedback/store.js";
 import { MemoryCatalog } from "../pipeline.js";
@@ -106,17 +106,21 @@ export function createServer(options = {}) {
   return server;
 }
 
-function parseArgs(argv) {
+/** Likes and dislikes are kept here (muse/data, ignored by Git) unless told otherwise. */
+const DEFAULT_DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data");
+
+export function parseArgs(argv) {
   const args = {
     port: Number(process.env.PORT) || 8787,
     wardrobe: process.env.MUSE_WARDROBE_FILE ?? null,
-    data: process.env.MUSE_DATA_DIR ?? null,
+    data: process.env.MUSE_DATA_DIR || DEFAULT_DATA_DIR,
   };
   for (let index = 2; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "--port") args.port = Number(argv[++index]);
     else if (flag === "--wardrobe") args.wardrobe = argv[++index];
     else if (flag === "--data") args.data = argv[++index];
+    else if (flag === "--memory") args.data = null;
   }
   return args;
 }
@@ -134,6 +138,9 @@ function main() {
   const host = process.env.MUSE_HOST || "0.0.0.0";
   server.listen(args.port, host, () => {
     process.stdout.write(`Muse listening on http://${host}:${args.port}\n`);
+    process.stdout.write(
+      args.data ? `Likes are saved in ${path.resolve(args.data)}\n` : "Likes are lost when Muse stops (--memory)\n",
+    );
   });
 }
 

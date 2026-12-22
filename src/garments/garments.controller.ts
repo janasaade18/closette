@@ -3,11 +3,14 @@ import {
   Controller,
   Get,
   Post,
+  Req,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBearerAuth,
   ApiBody,
   ApiConsumes,
   ApiOkResponse,
@@ -15,6 +18,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { memoryStorage } from 'multer';
+import { SupabaseUserGuard } from '../common/guards/supabase-user.guard';
 import { AppearanceService } from './appearance.service';
 import { AnalyzeAppearanceDto } from './dto/analyze-appearance.dto';
 import { SaveGarmentDto } from './dto/save-garment.dto';
@@ -110,19 +114,20 @@ export class GarmentsController {
   }
 
   @Post('save')
+  @ApiBearerAuth()
+  @UseGuards(SupabaseUserGuard)
   @ApiOperation({
     summary: 'Save a cutout garment after a lighting check',
     description:
-      'Rejects bad lighting. On success, classifies the primary garment, removes the background with SegFormer, uploads the RGBA cutout, and inserts a garments row.',
+      'Rejects bad lighting. On success, classifies the primary garment, removes the background with SegFormer, uploads the RGBA cutout, and inserts a garments row for the signed-in user.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['file', 'profileId'],
+      required: ['file'],
       properties: {
         file: { type: 'string', format: 'binary' },
-        profileId: { type: 'string', format: 'uuid' },
         k: { type: 'string' },
       },
     },
@@ -135,9 +140,14 @@ export class GarmentsController {
     }),
   )
   saveGarment(
+    @Req() request: { userId: string },
     @UploadedFile() file: Express.Multer.File,
     @Body() dto: SaveGarmentDto,
   ) {
-    return this.saveGarmentService.save(file, dto);
+    return this.saveGarmentService.save(file, {
+      ...dto,
+      // Always the signed-in user, whatever the request says.
+      profileId: request.userId,
+    });
   }
 }

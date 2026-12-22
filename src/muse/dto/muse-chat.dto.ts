@@ -25,11 +25,14 @@ export class MuseChatHistoryItemDto {
 }
 
 export class MuseChatDto {
-  @ApiProperty({ description: 'Closette user / profile id' })
+  @ApiPropertyOptional({
+    description:
+      'Ignored. Muse answers for the signed-in user. Older app builds still send it.',
+  })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(128)
-  userId!: string;
+  userId?: string;
 
   @ApiProperty({ description: 'Latest user message' })
   @IsString()

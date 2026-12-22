@@ -1,20 +1,15 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import {
-  IsInt,
-  IsJSON,
-  IsOptional,
-  IsUUID,
-  Max,
-  Min,
-} from 'class-validator';
+import { IsInt, IsJSON, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 export class SaveGarmentDto {
-  @ApiProperty({
-    description: 'Closette profile that owns this wardrobe item',
+  @ApiPropertyOptional({
+    description:
+      'Ignored. The piece is saved for the signed-in user. Older app builds still send it.',
   })
+  @IsOptional()
   @IsUUID()
-  profileId!: string;
+  profileId?: string;
 
   @ApiPropertyOptional({
     description: 'Optional K-Means cluster count for color (5–8)',

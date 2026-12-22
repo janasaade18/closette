@@ -1,9 +1,17 @@
-import { Body, Controller, Post } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { SupabaseUserGuard } from '../common/guards/supabase-user.guard';
 import { MuseChatDto } from './dto/muse-chat.dto';
 import { MuseChatService } from './muse-chat.service';
 
 @ApiTags('muse')
+@ApiBearerAuth()
+@UseGuards(SupabaseUserGuard)
 @Controller('muse')
 export class MuseController {
   constructor(private readonly museChat: MuseChatService) {}
@@ -17,7 +25,8 @@ export class MuseController {
   @ApiOkResponse({
     description: '{ text, outfit?, travel?, context?, status? }',
   })
-  chat(@Body() body: MuseChatDto) {
-    return this.museChat.chat(body);
+  chat(@Req() request: { userId: string }, @Body() body: MuseChatDto) {
+    // Always the signed-in user, whatever the request says.
+    return this.museChat.chat({ ...body, userId: request.userId });
   }
 }

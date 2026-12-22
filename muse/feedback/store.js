@@ -39,8 +39,16 @@ export class FileMuseStore extends MemoryMuseStore {
 
   #load(file, onRow) {
     if (!fs.existsSync(file)) return;
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      if (line.trim()) onRow(JSON.parse(line));
+    const text = fs.readFileSync(file, "utf8");
+    // A half-written last line must not swallow the next row added to the file.
+    if (text && !text.endsWith("\n")) fs.appendFileSync(file, "\n");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        onRow(JSON.parse(line));
+      } catch {
+        // Muse was stopped in the middle of writing this line. Keep the rest.
+      }
     }
   }
 
