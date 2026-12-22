@@ -120,6 +120,23 @@ Confusion: 11 of 12 stripes were striped. 1 stripe was `unknown` because its con
 
 These drawings are out of domain for the photo model. A flat navy rectangle can come back `unknown` from `classify_pattern` even when `classify_gabor` says solid. The unit tests call `classify_gabor` for the geometric cases.
 
+## Color families (color-pattern-v2)
+
+| Check | v1 | v2 |
+| --- | --- | --- |
+| Real garment photos, correct family (28) | 20 | **27** |
+| Real garment photos, one color reported (28) | 4 | **25** |
+| Simulated plain cloth, correct family (344) | 70.6% | **99.4%** |
+| Simulated two-color stripes, exactly those two (128) | 69.5% | **97.7%** |
+| Human-named colors, correct family (368 from the XKCD survey and CSS) | 72.6% | **93.8%** |
+
+How to read these:
+
+- The photos are 28 of the 33 in `datasets/closet_test`. The other five have no single main color or no clean cutout. Masks came from GrabCut or a hand-drawn box, not SegFormer.
+- The expected families were labelled by hand, and some photos accept two (for example brown or orange for tan leather). These photos also showed which problems to fix, so they are not an untouched test set.
+- The shade samples were adjusted using the human-named list, so 93.8% is a fit, not a test score.
+- One of the three photos with a second color is right: a red print on a black hoodie.
+
 Color checks in `test_pipeline.py` (separate from the tables above):
 
 - A shaded navy crop stays navy, proportions sum to 1, and it is not multicolor.

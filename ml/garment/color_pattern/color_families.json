@@ -1,0 +1,69 @@
+{
+  "white": {
+    "white": ["#FAFAFA", "#E6E6E8", "#CCCDD1"],
+    "off-white": ["#F0ECE0", "#E0DCD0", "#FEFEE8"]
+  },
+  "grey": {
+    "light grey": ["#BCBDC0", "#ACADB0"],
+    "grey": ["#8C8D90", "#707174", "#A0A1A3", "#8A8F98", "#8F8B86"],
+    "charcoal": ["#48494D", "#55565A", "#4A4F56"]
+  },
+  "black": {
+    "black": ["#141414", "#000000", "#2B2B2D", "#1A1C22", "#241F1E", "#333336"]
+  },
+  "beige": {
+    "beige": ["#D6C4A8", "#C8B79C", "#C2B8A3", "#E0D0B8"],
+    "cream": ["#F5ECD2", "#F7EBC8", "#F3E3CB"],
+    "tan": ["#B89266", "#C4A47C", "#CDAA7D"],
+    "khaki": ["#A89878", "#B5A67E"]
+  },
+  "brown": {
+    "brown": ["#6E462A", "#7E5232", "#5E4634", "#8A6242", "#8A5C1A", "#7A4818"],
+    "light brown": ["#A0744A", "#9A7B5E"],
+    "chocolate": ["#3E2418", "#4A2E1E", "#3B2C24", "#3C0A04"]
+  },
+  "red": {
+    "red": ["#C4242A", "#E0201C", "#A81C20", "#D83A3A", "#DC4C48"],
+    "burgundy": ["#6E1828", "#561A26", "#7E2234"],
+    "brick": ["#A03A2C", "#8E2E22"]
+  },
+  "orange": {
+    "orange": ["#F08020", "#F5921E", "#E0661A", "#FF7F0E"],
+    "rust": ["#B04E1E", "#C05A24"],
+    "peach": ["#F8B48C", "#F0A070"],
+    "coral": ["#F47058", "#F88468"]
+  },
+  "yellow": {
+    "yellow": ["#F4D434", "#FFE81A", "#F0C420", "#DCC04C", "#F0F020"],
+    "pale yellow": ["#F8EE98", "#F4E47C", "#FEFC76", "#FCFCA0"],
+    "mustard": ["#C89A2A", "#B8902C", "#D4A82C", "#BCA050"]
+  },
+  "green": {
+    "green": ["#2E8240", "#3C9A4A", "#22A03C", "#4C8C54"],
+    "light green": ["#98DC90", "#B0D680", "#7CC87C"],
+    "lime": ["#B4D83C", "#8CD42C", "#C8E05A", "#A0C828", "#D0F038"],
+    "mint": ["#A4DCBC", "#8CD4A8", "#B8E4C8"],
+    "sage": ["#9CAA88", "#869878", "#B0BC9C"],
+    "olive": ["#60662A", "#78803A", "#6A6A34", "#4C5228", "#80821E"],
+    "dark green": ["#1C4A2C", "#143820", "#26503A"]
+  },
+  "blue": {
+    "blue": ["#285AB4", "#2C6CC8", "#1E4AA0", "#3A5CD0", "#1414E0", "#1240F0", "#2010D0", "#3830F0", "#0A10A8"],
+    "light blue": ["#82BEE6", "#A8CCEC", "#9CB8E4", "#70B0E8", "#D2F2FA", "#C6EEF0", "#C4D8F4"],
+    "denim": ["#5A7CA8", "#46648C", "#6E8CB4"],
+    "navy": ["#1C2A5C", "#141E40", "#24345C", "#1A2438", "#04044E", "#080870", "#101C50"],
+    "teal": ["#14808A", "#1C6470", "#2A8C94"],
+    "turquoise": ["#40C8C8", "#5CD4D0", "#78D4CC"]
+  },
+  "purple": {
+    "purple": ["#6E3296", "#8038B0", "#5A2A7C", "#8450A8", "#A41CF4", "#C010F8"],
+    "lavender": ["#BEAADC", "#A890D0", "#C8B4E4", "#B07CC4", "#DCA8E0", "#E4E2F8"],
+    "plum": ["#5C2850", "#6E3460", "#48204A"]
+  },
+  "pink": {
+    "pink": ["#F09CBC", "#F4A8B8", "#F084AC", "#FA7A84", "#F07CD8", "#DC88D4"],
+    "light pink": ["#F6D0D8", "#F0C0C8"],
+    "hot pink": ["#E8308C", "#F04CA0", "#D42478"],
+    "dusty pink": ["#C48890", "#B87880", "#D09C9C"]
+  }
+}

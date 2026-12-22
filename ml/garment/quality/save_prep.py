@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from quality.lighting import score_lighting
 
 GARMENT_ROOT = Path(__file__).resolve().parents[1]
 COLOR_PATTERN = GARMENT_ROOT / "color_pattern"
-MODEL_VERSION = "color-pattern-v1"
+MODEL_VERSION = "color-pattern-v2"
 KNOWN_FIELDS = ("category", "subcategory", "confidence", "color", "pattern", "texture")
 # Closet cutouts are shown at phone size, so 1280 px is plenty. As WebP this is
 # about 50-150 KB instead of 2-6 MB as a full-size PNG, which matters on a slow
@@ -75,28 +76,37 @@ def _box(value) -> list[float] | None:
     return None
 
 
-def _color_with_hex(color):
-    """A color the user picked by name arrives without a swatch; add the palette's."""
+def _complete_color(color):
+    """Fill in what the app left out of a color the user confirmed.
+
+    A color picked by name gets its family and the palette's swatch. A family
+    picked without a shade gets the shade nearest to the detected hex.
+    """
     if not isinstance(color, dict) or not isinstance(color.get("primary"), dict):
         return color
-    primary = color["primary"]
-    name = primary.get("name")
-    if not name or primary.get("hex"):
-        return color
     _color_pattern()
-    from palette import SWATCHES
+    from color import hex_to_lab, name_color
+    from palette import FAMILIES, SHADE_FAMILY, SWATCHES, shade_named
 
-    if name not in SWATCHES:
+    primary = dict(color["primary"])
+    family = primary.get("family")
+    shade = shade_named(primary.get("name"))
+    if family in FAMILIES and shade not in FAMILIES[family]:
+        value = str(primary.get("hex") or "")
+        readable = re.fullmatch(r"#[0-9A-Fa-f]{6}", value)
+        shade = name_color(hex_to_lab(value), family)[1] if readable else next(iter(FAMILIES[family]))
+    if shade is None:
         return color
-    red, green, blue = SWATCHES[name]
-    return {**color, "primary": {**primary, "hex": f"#{red:02X}{green:02X}{blue:02X}"}}
+    primary.update(name=shade, family=SHADE_FAMILY[shade])
+    primary["hex"] = primary.get("hex") or SWATCHES[shade]
+    return {**color, "primary": primary}
 
 
 def _from_known(known: dict, localization) -> dict | None:
     if not known.get("subcategory"):
         return None
     garment = {field: known.get(field) for field in KNOWN_FIELDS}
-    garment["color"] = _color_with_hex(garment["color"])
+    garment["color"] = _complete_color(garment["color"])
     garment["group"] = garment["category"]
     garment["type"] = garment["subcategory"]
     box = _box(known.get("box"))

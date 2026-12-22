@@ -9,7 +9,6 @@ from PIL import Image, ImageDraw
 from clip_fallback import _adaptive_patch_weight
 from color import extract_colors
 from crop_utils import extract_interior_fabric_patch, has_multiple_color_blocks
-from palette import COLOR_NAMES
 from pattern import PATTERN_LABELS, classify_gabor, classify_pattern
 from pipeline import analyze, classify_photo, _mask_array
 from texture import classify_texture
@@ -63,35 +62,6 @@ def _shadowed(base: tuple[int, int, int]) -> Image.Image:
 
 
 class ColorTests(unittest.TestCase):
-    def test_names_cover_the_required_palette(self) -> None:
-        required = {
-            "black",
-            "white",
-            "off-white",
-            "grey",
-            "charcoal",
-            "red",
-            "burgundy",
-            "pink",
-            "orange",
-            "yellow",
-            "mustard",
-            "green",
-            "olive",
-            "mint",
-            "blue",
-            "navy",
-            "sky blue",
-            "purple",
-            "lavender",
-            "brown",
-            "tan",
-            "beige",
-            "cream",
-            "multicolor",
-        }
-        self.assertEqual(required, set(COLOR_NAMES))
-
     def test_solid_navy_is_primary_and_normalized(self) -> None:
         result = extract_colors(_shadowed((28, 42, 92)), k=6)
         self.assertEqual(result["primary"]["name"], "navy")
@@ -233,7 +203,7 @@ class PipelineTests(unittest.TestCase):
             [{"type": "t-shirt", "confidence": 0.91, "box": [30, 20, 170, 180]}],
         )
         self.assertEqual(payload["status"], "success")
-        self.assertEqual(payload["model_version"], "color-pattern-v1")
+        self.assertEqual(payload["model_version"], "color-pattern-v2")
         self.assertEqual(payload["color"]["primary"]["name"], "navy")
         self.assertIn(payload["pattern"]["primary"], PATTERN_LABELS)
         self.assertIn(classify_pattern(image)["primary"], PATTERN_LABELS)
@@ -281,7 +251,7 @@ class PipelineTests(unittest.TestCase):
             ],
         )
         self.assertEqual(payload["status"], "success")
-        self.assertEqual(payload["model_version"], "color-pattern-v1")
+        self.assertEqual(payload["model_version"], "color-pattern-v2")
         self.assertEqual(
             [item["type"] for item in payload["garments"]],
             ["t-shirt", "jeans"],

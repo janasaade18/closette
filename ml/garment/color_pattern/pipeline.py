@@ -17,7 +17,7 @@ from color import extract_colors
 from pattern import classify_pattern
 from texture import classify_texture
 
-MODEL_VERSION = "color-pattern-v1"
+MODEL_VERSION = "color-pattern-v2"
 GARMENT_ROOT = Path(__file__).resolve().parents[1]
 _TYPE_PIPELINE = None
 

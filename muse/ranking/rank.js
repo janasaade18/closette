@@ -1,4 +1,4 @@
-import { COLOR_FAMILIES, NEUTRAL_COLORS, SPECIFIC_DISLIKE_REASONS } from "../schemas/constants.js";
+import { COLOR_FAMILIES, NEUTRAL_COLORS, SPECIFIC_DISLIKE_REASONS, listsColor } from "../schemas/constants.js";
 import { formalityAffinity } from "./affinity.js";
 import { layerContextActive, suggestsCoolLayer } from "../candidate_generation/layers.js";
 import { marketplaceAffinity } from "../marketplace/affinity.js";
@@ -58,10 +58,10 @@ function colorPreference(outfit, profile) {
   if (!known.length) return null;
   const scores = known.map((item) => {
     const primary = item.colors.primary;
-    if (profile.dislikedColors.includes(primary)) return 0;
-    if (profile.favoriteColors.includes(primary)) return 1;
-    if (item.colors.secondary.some((color) => profile.dislikedColors.includes(color))) return 0.2;
-    if (item.colors.secondary.some((color) => profile.favoriteColors.includes(color))) return 0.7;
+    if (listsColor(profile.dislikedColors, primary)) return 0;
+    if (listsColor(profile.favoriteColors, primary)) return 1;
+    if (item.colors.secondary.some((color) => listsColor(profile.dislikedColors, color))) return 0.2;
+    if (item.colors.secondary.some((color) => listsColor(profile.favoriteColors, color))) return 0.7;
     if (!profile.favoriteColors.length) return 0.6;
     return 0.45;
   });

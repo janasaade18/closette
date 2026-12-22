@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { defaultConfig } from "../config.js";
+import { COLOR_FAMILIES, listsColor } from "../schemas/constants.js";
 import { normalizeGarment } from "../schemas/garment.js";
 import { RULE, itemViolations, outfitViolations } from "../compatibility_rules/rules.js";
 import { recommend } from "../pipeline.js";
@@ -158,5 +160,24 @@ describe("hard rules", () => {
         ],
       }).includes(RULE.explicitIncompatibility),
     );
+  });
+});
+
+describe("color families", () => {
+  it("treats a family as all of its shades and a shade as itself", () => {
+    assert.equal(listsColor(["green"], "lime"), true);
+    assert.equal(listsColor(["green"], "olive"), true);
+    assert.equal(listsColor(["lime"], "green"), false);
+    assert.equal(listsColor(["navy"], "blue"), false);
+    assert.equal(listsColor(["green"], null), false);
+  });
+
+  it("uses the same shades and families as the garment color model", () => {
+    const table = JSON.parse(
+      readFileSync(new URL("../../ml/garment/color_pattern/color_families.json", import.meta.url), "utf8"),
+    );
+    for (const [family, shades] of Object.entries(table)) {
+      for (const shade of Object.keys(shades)) assert.equal(COLOR_FAMILIES[shade], family, shade);
+    }
   });
 });

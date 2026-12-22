@@ -114,7 +114,7 @@ describe('SaveGarmentService', () => {
           },
         ],
         cutout_path: cutoutPath,
-        model_version: 'color-pattern-v1',
+        model_version: 'color-pattern-v2',
       }),
     );
     supabase.uploadWardrobeCutout.mockResolvedValue(
@@ -154,7 +154,7 @@ describe('SaveGarmentService', () => {
           cutout_base64: Buffer.from([82, 73, 70, 70]).toString('base64'),
           cutout_mime: 'image/webp',
           cutout_method: 'birefnet-lite',
-          model_version: 'color-pattern-v1',
+          model_version: 'color-pattern-v2',
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),

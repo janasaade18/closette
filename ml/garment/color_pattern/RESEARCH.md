@@ -38,4 +38,4 @@ Fabric is separate from print. The research note prefers a CNN with Gabor-style 
 
 DeepFashion `upper_fabric` ids map to denim, cotton, leather, fur, knit, chiffon, and other. Silk is not one of those ids. It is taken from secondhand `material` text, along with extra photos for the other fabrics. Held-out accuracy 0.728 on 334 photos. A winning score below 0.55 returns `unknown`. A missing weights file returns `unknown` with confidence 0.
 
-`model_version` is `color-pattern-v1`.
+`model_version` is `color-pattern-v2`.

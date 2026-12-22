@@ -1,4 +1,4 @@
-import { TAXONOMY, SUBCATEGORY_CATEGORY } from "../schemas/constants.js";
+import { TAXONOMY, SUBCATEGORY_CATEGORY, listsColor } from "../schemas/constants.js";
 
 export const RULE = {
   missingCategory: "missing_category",
@@ -54,7 +54,7 @@ export function itemViolations(item, context, profile, config) {
   if (profile.avoidGarmentIds.includes(item.id)) pushOnce(reasons, RULE.avoidGarment);
   if (item.category && profile.avoidCategories.includes(item.category)) pushOnce(reasons, RULE.avoidCategory);
   if (item.subcategory && profile.avoidSubcategories.includes(item.subcategory)) pushOnce(reasons, RULE.avoidSubcategory);
-  if (item.colors.primary && profile.dislikedColors.includes(item.colors.primary)) {
+  if (listsColor(profile.dislikedColors, item.colors.primary)) {
     pushOnce(reasons, RULE.dislikedColor);
   }
 

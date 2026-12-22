@@ -65,7 +65,7 @@ describe('AppearanceService', () => {
           texture: { primary: 'cotton', confidence: 0.7 },
         },
       ],
-      model_version: 'color-pattern-v1',
+      model_version: 'color-pattern-v2',
     };
     spawnMock.mockImplementation(
       () => fakeProcess(JSON.stringify(payload)) as never,
