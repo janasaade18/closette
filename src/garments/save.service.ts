@@ -62,6 +62,14 @@ type PreparePayload = {
   type_model_version?: string;
 };
 
+type SaveResult = {
+  status: 'saved';
+  garment: Record<string, unknown>;
+  lighting?: PreparePayload['lighting'];
+  cutout_method: string | null;
+  cutout_warnings: string[];
+};
+
 type KnownGarment = Partial<PreparePayload['garments'][number]>;
 
 const KNOWN_FIELDS = [
@@ -77,16 +85,96 @@ const KNOWN_FIELDS = [
 @Injectable()
 export class SaveGarmentService {
   private readonly logger = new Logger(SaveGarmentService.name);
+  /** Saves still running, so a repeated request waits instead of saving twice. */
+  private readonly running = new Map<
+    string,
+    { analysis?: string; result: Promise<SaveResult> }
+  >();
 
   constructor(
     private readonly mlRunner: MlRunnerService,
     private readonly supabase: SupabaseService,
   ) {}
 
+  /**
+   * Saves one piece. The phone may send the same save more than once (slow
+   * Wi-Fi, an iOS retry, a second tap). With `saveId`, repeats return the piece
+   * already saved, with the user's latest edits, instead of adding a copy.
+   */
   async save(
     file: Express.Multer.File | undefined,
     dto: SaveGarmentDto,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<SaveResult> {
+    const saveId = dto.saveId?.toLowerCase();
+    if (!saveId || !dto.profileId) {
+      return this.saveNew(file, dto, randomUUID());
+    }
+
+    const key = `${dto.profileId}:${saveId}`;
+    let current = this.running.get(key);
+    while (current) {
+      const finished = await current.result.catch(() => null);
+      if (finished && current.analysis === dto.analysis) {
+        return finished;
+      }
+      // It failed, or the user changed something since: carry on below, unless
+      // another repeat got there first.
+      current = this.running.get(key);
+    }
+
+    const result = this.saveOnce(file, dto, saveId);
+    this.running.set(key, { analysis: dto.analysis, result });
+    try {
+      return await result;
+    } finally {
+      this.running.delete(key);
+    }
+  }
+
+  private async saveOnce(
+    file: Express.Multer.File | undefined,
+    dto: SaveGarmentDto,
+    saveId: string,
+  ): Promise<SaveResult> {
+    const existing = await this.supabase.findGarment(saveId, dto.profileId);
+    if (!existing) {
+      return this.saveNew(file, dto, saveId);
+    }
+    const known = this.parseAnalysis(dto.analysis);
+    const garment = known
+      ? await this.supabase.updateGarment(saveId, dto.profileId, {
+          category: known.category ?? existing.category,
+          subcategory: known.subcategory,
+          confidence: known.confidence ?? existing.confidence,
+          // A color picked by name has no swatch; keep the stored one if the
+          // color itself did not change.
+          color: this.sameColor(known.color, existing.color)
+            ? existing.color
+            : (known.color ?? existing.color),
+          pattern: known.pattern ?? existing.pattern,
+          texture: known.texture ?? existing.texture,
+        })
+      : existing;
+    return {
+      status: 'saved',
+      garment,
+      lighting: existing.lighting as PreparePayload['lighting'],
+      cutout_method: null,
+      cutout_warnings: [],
+    };
+  }
+
+  private sameColor(a: unknown, b: unknown): boolean {
+    const name = (color: unknown) =>
+      (color as { primary?: { name?: string } } | null)?.primary?.name;
+    return name(a) !== undefined && name(a) === name(b);
+  }
+
+  private async saveNew(
+    file: Express.Multer.File | undefined,
+    dto: SaveGarmentDto,
+    garmentId: string,
+  ): Promise<SaveResult> {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Upload a garment photo as file');
     }
@@ -139,11 +227,15 @@ export class SaveGarmentService {
 
       // What the user confirmed on the upload screen wins over a fresh guess.
       const garment = { ...prepared.garments[0], ...(known ?? {}) };
+      // The ML service adds the swatch to a color the user picked by name.
+      if (this.sameColor(garment.color, prepared.garments[0].color)) {
+        garment.color = prepared.garments[0].color;
+      }
       await this.supabase.ensureProfile(dto.profileId);
       const cutoutMime =
         prepared.cutout_mime === 'image/webp' ? 'image/webp' : 'image/png';
       const cutoutExtension = cutoutMime === 'image/webp' ? 'webp' : 'png';
-      const storagePath = `${dto.profileId}/${randomUUID()}.${cutoutExtension}`;
+      const storagePath = `${dto.profileId}/${garmentId}.${cutoutExtension}`;
       const cutoutUrl = await this.supabase.uploadWardrobeCutout(
         storagePath,
         cutoutBuffer,
@@ -151,6 +243,7 @@ export class SaveGarmentService {
       );
 
       const row = {
+        id: garmentId,
         profile_id: dto.profileId,
         category: garment.category ?? garment.group ?? null,
         subcategory: garment.subcategory ?? garment.type ?? null,

@@ -120,10 +120,42 @@ def label_components(binary: np.ndarray) -> tuple[np.ndarray, int]:
     return labels, count
 
 
+# Two shoes of a pair: similar size (one may be seen side-on) and similar colours.
+PAIR_SIZE_RATIO = 0.4
+PAIR_COLOUR_GAP = 0.15
+
+
 def _small_grid(shape: tuple[int, int], max_side: int = 320) -> tuple[int, int]:
     height, width = shape
     scale = min(1.0, max_side / max(height, width))
     return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
+
+
+def _matching_shoe(
+    labels: np.ndarray, areas: np.ndarray, shoe: int, rgb: np.ndarray, grid: tuple[int, int]
+) -> int | None:
+    """The component that looks like the other shoe of the pair, or None."""
+    small = np.asarray(
+        Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).resize(grid, Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+
+    def colours(index: int) -> np.ndarray:
+        return palette(small[labels == index])
+
+    reference = colours(shoe)
+    best, best_gap = None, PAIR_COLOUR_GAP
+    for index in range(1, len(areas)):
+        if index == shoe or not PAIR_SIZE_RATIO <= areas[index] / areas[shoe] <= 1 / PAIR_SIZE_RATIO:
+            continue
+        other = colours(index)
+        # Mean palette distance in both directions, so one shared colour isn't enough.
+        gap = 0.5 * (
+            np.sqrt(_nearest_distance(reference, other)).mean() + np.sqrt(_nearest_distance(other, reference)).mean()
+        )
+        if gap < best_gap:
+            best, best_gap = index, gap
+    return best
 
 
 def select_components(
@@ -131,8 +163,12 @@ def select_components(
     garment: np.ndarray | None,
     *,
     min_share_of_largest: float = 0.05,
+    pair_rgb: np.ndarray | None = None,
 ) -> np.ndarray:
     """Keep the matte's pieces that are the garment.
+
+    Pass `pair_rgb` (the photo, 0..1) for footwear: when only one shoe was
+    recognised, the piece that matches it in size and colour is kept too.
 
     With a SegFormer garment mask, a piece is kept when it overlaps the garment,
     so a sleeve SegFormer missed still comes along with its body. Without one,
@@ -165,6 +201,10 @@ def select_components(
     if not keep.any():
         keep = areas >= min_share_of_largest * areas.max()
         keep[0] = False
+    elif pair_rgb is not None and keep.sum() == 1:
+        partner = _matching_shoe(labels, areas, int(np.flatnonzero(keep)[0]), pair_rgb, grid)
+        if partner:
+            keep[partner] = True
 
     small_keep = keep[labels]
     # Grow a little before upscaling so the full-resolution soft edge is not clipped.
@@ -202,6 +242,10 @@ def _nearest_distance(pixels: np.ndarray, centres: np.ndarray) -> np.ndarray:
     return ((pixels[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2).min(axis=1)
 
 
+# Colours closer than this (0..1 RGB distance) are the same colour plus photo noise.
+SAME_COLOUR = 0.12
+
+
 def refine_to_edges(rgb: np.ndarray, mask: np.ndarray, person: np.ndarray | None = None) -> np.ndarray:
     """Move a coarse SegFormer garment edge onto the real garment edge (0..1 output).
 
@@ -223,7 +267,14 @@ def refine_to_edges(rgb: np.ndarray, mask: np.ndarray, person: np.ndarray | None
         other_colours = palette(rgb[other])
         uncertain = reach & ~core
         pixels = rgb[uncertain]
-        is_garment = _nearest_distance(pixels, garment_colours) < _nearest_distance(pixels, other_colours)
+        to_garment = _nearest_distance(pixels, garment_colours)
+        to_other = _nearest_distance(pixels, other_colours)
+        # Only take a pixel away from SegFormer's garment when it is clearly the
+        # other colour. When both look alike (black top, black trousers) the
+        # comparison is a coin toss and used to bite chunks out of the edge.
+        was_garment = mask[uncertain]
+        clearly_other = (to_other < 0.5 * to_garment) & (to_garment > SAME_COLOUR**2)
+        is_garment = np.where(was_garment, ~clearly_other, to_garment < 0.5 * to_other)
         hard = core.astype(np.float32)
         hard[uncertain] = is_garment.astype(np.float32)
 
@@ -236,16 +287,28 @@ def refine_to_edges(rgb: np.ndarray, mask: np.ndarray, person: np.ndarray | None
 
 PERSON_FACE_SHARE = 0.002
 PERSON_HAIR_SHARE = 0.005
+PERSON_LIMB_SHARE = 0.01
+FACE_ID = 11
+HAIR_ID = 2
+LIMB_IDS = (12, 13, 14, 15)
 
 
-def looks_worn(label_map: np.ndarray | None, face_id: int = 11, hair_id: int = 2) -> bool:
-    """A face or hair in the photo means someone is wearing the garment."""
+def looks_worn(label_map: np.ndarray | None, *, footwear: bool = False) -> bool:
+    """Is someone wearing the garment?
+
+    A face is enough for clothes. Hair is not: SegFormer often calls a dark shoe
+    or strap "Hair", so it only counts next to arms or legs. Footwear always
+    needs arms or legs as well, because a printed shoe can pass for a face.
+    """
     if label_map is None or label_map.size == 0:
         return False
     total = label_map.size
-    face = np.count_nonzero(label_map == face_id) / total
-    hair = np.count_nonzero(label_map == hair_id) / total
-    return face >= PERSON_FACE_SHARE or hair >= PERSON_HAIR_SHARE
+    face = np.count_nonzero(label_map == FACE_ID) / total >= PERSON_FACE_SHARE
+    hair = np.count_nonzero(label_map == HAIR_ID) / total >= PERSON_HAIR_SHARE
+    limbs = np.count_nonzero(np.isin(label_map, LIMB_IDS)) / total >= PERSON_LIMB_SHARE
+    if footwear:
+        return (face or hair) and limbs
+    return face or (hair and limbs)
 
 
 def assess(alpha: np.ndarray, *, worn: bool) -> list[str]:

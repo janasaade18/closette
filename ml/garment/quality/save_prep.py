@@ -151,7 +151,14 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
         mask, label_map, core = localization.mask, localization.label_map, localization.core_mask()
     else:
         mask, label_map, core = None, None, None
-    cutout = build_cutout(image, garment_mask=mask, label_map=label_map, garment_core=core, box=garment.get("box"))
+    cutout = build_cutout(
+        image,
+        garment_mask=mask,
+        label_map=label_map,
+        garment_core=core,
+        box=garment.get("box"),
+        footwear=str(garment.get("category") or "").strip().lower() == "footwear",
+    )
     return SavePrep(
         {
             "status": "success",

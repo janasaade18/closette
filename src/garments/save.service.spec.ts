@@ -17,6 +17,8 @@ describe('SaveGarmentService', () => {
     ensureProfile: jest.fn(),
     uploadWardrobeCutout: jest.fn(),
     insertGarment: jest.fn(),
+    findGarment: jest.fn(),
+    updateGarment: jest.fn(),
   };
   const service = new SaveGarmentService(
     mlRunner,
@@ -28,6 +30,8 @@ describe('SaveGarmentService', () => {
     supabase.ensureProfile.mockReset();
     supabase.uploadWardrobeCutout.mockReset();
     supabase.insertGarment.mockReset();
+    supabase.findGarment.mockReset();
+    supabase.updateGarment.mockReset();
     supabase.ensureProfile.mockResolvedValue(undefined);
     // Default: the ML service is down, so the Python fallback runs.
     jest
@@ -187,6 +191,75 @@ describe('SaveGarmentService', () => {
         bbox: [1, 2, 3, 4],
       }),
     );
+  });
+
+  describe('repeated saves', () => {
+    const profileId = '11111111-1111-1111-1111-111111111111';
+    const saveId = '22222222-2222-4222-8222-222222222222';
+    const analysis = JSON.stringify({ category: 'tops', subcategory: 'tee' });
+    const prepared = {
+      status: 'success',
+      lighting: { ok: true, score: 0.8, issues: [], guidance: 'ok' },
+      garments: [{ category: 'tops', subcategory: 'tee' }],
+      cutout_base64: Buffer.from('RIFF').toString('base64'),
+      cutout_mime: 'image/webp',
+    };
+
+    it('saves once when the same save arrives twice at the same time', async () => {
+      const fetchMock = jest
+        .spyOn(global, 'fetch')
+        .mockImplementation(() =>
+          Promise.resolve(new Response(JSON.stringify(prepared))),
+        );
+      supabase.findGarment.mockResolvedValue(null);
+      supabase.uploadWardrobeCutout.mockResolvedValue('https://example/c.webp');
+      supabase.insertGarment.mockResolvedValue({ id: saveId });
+
+      const dto = { profileId, saveId, analysis };
+      const [first, second] = await Promise.all([
+        service.save(file, dto),
+        service.save(file, dto),
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(supabase.insertGarment).toHaveBeenCalledTimes(1);
+      expect(supabase.insertGarment).toHaveBeenCalledWith(
+        expect.objectContaining({ id: saveId }),
+      );
+      expect(second).toEqual(first);
+    });
+
+    it('updates the saved piece when it is sent again with an edit', async () => {
+      const fetchMock = jest.spyOn(global, 'fetch');
+      supabase.findGarment.mockResolvedValue({
+        id: saveId,
+        category: 'tops',
+        subcategory: 'tee',
+        color: { primary: { name: 'navy', hex: '#1F2A44' } },
+      });
+      supabase.updateGarment.mockResolvedValue({ id: saveId });
+
+      await service.save(file, {
+        profileId,
+        saveId,
+        analysis: JSON.stringify({
+          category: 'tops',
+          subcategory: 'shirt',
+          color: { primary: { name: 'navy' } },
+        }),
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(supabase.insertGarment).not.toHaveBeenCalled();
+      expect(supabase.updateGarment).toHaveBeenCalledWith(
+        saveId,
+        profileId,
+        expect.objectContaining({
+          subcategory: 'shirt',
+          color: { primary: { name: 'navy', hex: '#1F2A44' } },
+        }),
+      );
+    });
   });
 
   it('rejects analysis without a subcategory', async () => {
