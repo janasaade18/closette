@@ -70,6 +70,9 @@ type SaveResult = {
   cutout_warnings: string[];
 };
 
+/** The save request, with the owner taken from the sign-in. */
+type OwnedSave = SaveGarmentDto & { profileId: string };
+
 type KnownGarment = Partial<PreparePayload['garments'][number]>;
 
 const KNOWN_FIELDS = [
@@ -103,7 +106,7 @@ export class SaveGarmentService {
    */
   async save(
     file: Express.Multer.File | undefined,
-    dto: SaveGarmentDto,
+    dto: OwnedSave,
   ): Promise<SaveResult> {
     const saveId = dto.saveId?.toLowerCase();
     if (!saveId || !dto.profileId) {
@@ -133,7 +136,7 @@ export class SaveGarmentService {
 
   private async saveOnce(
     file: Express.Multer.File | undefined,
-    dto: SaveGarmentDto,
+    dto: OwnedSave,
     saveId: string,
   ): Promise<SaveResult> {
     const existing = await this.supabase.findGarment(saveId, dto.profileId);
@@ -172,7 +175,7 @@ export class SaveGarmentService {
 
   private async saveNew(
     file: Express.Multer.File | undefined,
-    dto: SaveGarmentDto,
+    dto: OwnedSave,
     garmentId: string,
   ): Promise<SaveResult> {
     if (!file?.buffer?.length) {

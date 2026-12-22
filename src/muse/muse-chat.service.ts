@@ -103,7 +103,7 @@ export class MuseChatService {
     private readonly weather: WeatherClient,
   ) {}
 
-  async chat(dto: MuseChatDto): Promise<MuseChatResponse> {
+  async chat(dto: MuseChatDto & { userId: string }): Promise<MuseChatResponse> {
     const message = dto.message.trim();
     if (!message) {
       throw new BadRequestException('message is required');
@@ -424,7 +424,7 @@ export class MuseChatService {
   }
 
   private buildContents(
-    dto: MuseChatDto,
+    dto: MuseChatDto & { userId: string },
     session: AgentSession,
   ): GeminiContent[] {
     const contents: GeminiContent[] = [];

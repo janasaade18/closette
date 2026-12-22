@@ -4,8 +4,6 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { SupabaseModule } from './supabase/supabase.module';
 import { GarmentsModule } from './garments/garments.module';
-import { ScansModule } from './scans/scans.module';
-import { ShoesModule } from './shoes/shoes.module';
 import { BrandsModule } from './brands/brands.module';
 import { MuseModule } from './muse/muse.module';
 import { JewelryModule } from './jewelry/jewelry.module';
@@ -18,9 +16,7 @@ import { TryOnModule } from './tryon/tryon.module';
       envFilePath: '.env',
     }),
     SupabaseModule,
-    ScansModule,
     GarmentsModule,
-    ShoesModule,
     BrandsModule,
     MuseModule,
     JewelryModule,

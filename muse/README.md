@@ -17,7 +17,7 @@ node evaluation/evaluate.js
 node api/server.js --wardrobe evaluation/fixtures/demo_wardrobe.json --port 8787
 ```
 
-The demo server keeps recommendations and feedback in memory. Pass `--data data` to append `recommendations.jsonl` and `feedback.jsonl`.
+Recommendations and feedback are saved in `muse/data` (`recommendations.jsonl` and `feedback.jsonl`), so Muse remembers likes after a restart. Pass `--data <folder>` to use another folder, or `--memory` to keep nothing.
 
 ```powershell
 curl -X POST http://127.0.0.1:8787/v1/outfits/recommend -H "content-type: application/json" --data-binary "@api/examples/request.json"

@@ -3,10 +3,12 @@ import {
   Controller,
   Post,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBearerAuth,
   ApiBody,
   ApiConsumes,
   ApiOkResponse,
@@ -15,9 +17,12 @@ import {
 } from '@nestjs/swagger';
 import { memoryStorage } from 'multer';
 
+import { SupabaseUserGuard } from '../common/guards/supabase-user.guard';
 import { JewelryMeasureService } from './jewelry-measure.service';
 
 @ApiTags('jewelry')
+@ApiBearerAuth()
+@UseGuards(SupabaseUserGuard)
 @Controller('jewelry')
 export class JewelryController {
   constructor(private readonly measureService: JewelryMeasureService) {}

@@ -19,8 +19,7 @@ describe('SupabaseService', () => {
               }
               throw new Error(`Missing ${key}`);
             },
-            get: (key: string) =>
-              key === 'SUPABASE_FOOT_SCANS_BUCKET' ? 'foot-scans' : undefined,
+            get: () => undefined,
           },
         },
       ],
