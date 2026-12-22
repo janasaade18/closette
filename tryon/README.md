@@ -26,31 +26,92 @@ TRYON_ENGINE=mock uvicorn app:app --host 0.0.0.0 --port 8095
 
 In the Nest `.env`: `TRYON_WORKER_URL=http://127.0.0.1:8095`.
 
-## Run CatVTON on a GPU machine
+## Run CatVTON on Modal (recommended)
 
-Rent a machine with an NVIDIA GPU (24 GB of VRAM is comfortable; CatVTON's
-authors report it runs in under 8 GB at 1024 x 768). Then:
+[Modal](https://modal.com) runs the model on a cloud GPU only while someone is
+trying clothes on, and gives the worker a fixed web address. Its Starter plan
+includes $30 of credit a month.
+
+Before you start:
+
+- **Modal needs a payment card on file before it will run a GPU**, even while
+  you are inside the free credit.
+- Set a low spend limit under Usage & Billing first, so going past the credit
+  stops the worker instead of charging the card.
+
+Setup, once, from this folder:
+
+```bash
+pip install modal -r requirements.txt
+modal setup                # opens the browser to log in
+
+# Make up a long random key. The backend uses the same one.
+modal secret create closette-tryon TRYON_API_KEY=<long random key>
+```
+
+On Windows, run `set PYTHONUTF8=1` first if a command stops with a `charmap`
+error.
+
+Try one garment before connecting the app. The first run builds the image and
+downloads the model, so it takes a while; later runs reuse it.
+
+```bash
+modal run modal_app.py --person me.jpg --garment top.png --kind upper
+```
+
+It saves `result.png`. `--kind` is `upper`, `lower`, `overall` or `outer`.
+
+Then put it online:
+
+```bash
+modal deploy modal_app.py
+```
+
+Copy the `https://...modal.run` address it prints into the Nest `.env` and
+restart the API:
+
+```
+TRYON_WORKER_URL=https://<your-workspace>--closette-tryon-web.modal.run
+TRYON_WORKER_KEY=<the same long random key>
+TRYON_WORKER_TIMEOUT_MS=420000
+```
+
+Good to know:
+
+- The GPU sleeps after 5 minutes without a try-on. The next one waits while it
+  starts and loads the model. **Before a demo, make one look** to wake it.
+- `/health` never starts the GPU, so leaving the admin portal open doesn't use
+  GPU credit. `"loaded": false` there means the GPU is asleep, not broken.
+- `TRYON_GPU=A10 modal deploy modal_app.py` uses a faster, more expensive card.
+  On Windows, run `set TRYON_GPU=A10` first.
+- After changing the model, also set a new `TRYON_MODEL_VERSION` when deploying,
+  so old cached looks aren't reused.
+- `modal app logs closette-tryon` shows errors. `modal app stop closette-tryon`
+  takes it offline.
+
+## Run CatVTON on another GPU machine
+
+Linux, Python 3.10 and an NVIDIA GPU with at least 8 GB of memory:
 
 ```bash
 cd tryon
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# CatVTON's own code provides the pipeline and the body masker.
-git clone https://github.com/Zheng-Chong/CatVTON
-pip install -r CatVTON/requirements.txt   # torch, diffusers, detectron2 deps...
+python3.10 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-gpu.txt
+pip install fastapi==0.116.1 uvicorn==0.35.0 python-multipart==0.0.20
+pip install --no-build-isolation --no-deps \
+  git+https://github.com/facebookresearch/detectron2.git@8b61e102e7708427e039ecd9691bf159f4d34e5d
+python download_models.py $PWD/models
 
 export TRYON_ENGINE=catvton
-export CATVTON_REPO=$PWD/CatVTON
+export CATVTON_REPO=$PWD/models/CatVTON
+export CATVTON_BASE_MODEL=$PWD/models/base
+export CATVTON_ATTN_MODEL=$PWD/models/catvton
+export HF_HOME=$PWD/models/hf HF_HUB_OFFLINE=1
 export TRYON_API_KEY=<long random string, same as TRYON_WORKER_KEY in Nest>
 uvicorn app:app --host 0.0.0.0 --port 8095
 ```
 
-The first start downloads the weights from Hugging Face
-(`booksforcharlie/stable-diffusion-inpainting` and `zhengchong/CatVTON`) and
-loads them onto the GPU. `GET /health` shows `"loaded": true` once ready.
-
-Before the demo, start the machine early and open `/health` once.
+`GET /health` shows `"loaded": true` once the model is ready.
 
 ## API
 
@@ -75,9 +136,9 @@ Returns `image/png` (768 x 1024) with headers `X-Tryon-Engine`,
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TRYON_ENGINE` | `catvton` | `catvton` or `mock` |
-| `CATVTON_REPO` | `./CatVTON` | Path to the cloned CatVTON repository |
-| `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model |
-| `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights (also holds DensePose and SCHP) |
+| `CATVTON_REPO` | `./CatVTON` | Folder with CatVTON's code |
+| `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model: a folder or a Hugging Face name |
+| `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights with DensePose and SCHP: a folder or a Hugging Face name |
 | `CATVTON_PRECISION` | `bf16` | `no`, `fp16` or `bf16` |
 | `TRYON_MODEL_VERSION` | `catvton-mix-1` | Change it to invalidate Nest's cache |
 | `TRYON_API_KEY` | empty | Shared secret with Nest |

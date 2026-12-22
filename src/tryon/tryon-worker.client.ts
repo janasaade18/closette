@@ -13,6 +13,14 @@ export type WorkerHealth = {
   version: string | null;
 };
 
+/**
+ * A hosted worker sleeps when idle and needs a few seconds to answer its first
+ * status check.
+ */
+const STATUS_TIMEOUT_MS = 30_000;
+/** One garment, including the minutes a sleeping GPU may need to load. */
+const DEFAULT_STEP_TIMEOUT_MS = 420_000;
+
 /** HTTP client for the Python try-on worker (tryon/app.py). */
 @Injectable()
 export class TryOnWorkerClient {
@@ -28,7 +36,7 @@ export class TryOnWorkerClient {
     ).replace(/\/$/, '');
     this.apiKey = config.get<string>('TRYON_WORKER_KEY')?.trim() ?? '';
     this.timeoutMs = Number(
-      config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? 240_000,
+      config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? DEFAULT_STEP_TIMEOUT_MS,
     );
     this.steps = Number(config.get<string>('TRYON_STEPS') ?? 50);
   }
@@ -43,7 +51,7 @@ export class TryOnWorkerClient {
     try {
       response = await fetch(`${this.baseUrl}/health`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
       });
     } catch (error) {
       this.logger.warn(`Try-on worker unreachable: ${String(error)}`);
@@ -68,7 +76,7 @@ export class TryOnWorkerClient {
     try {
       const response = await fetch(`${this.baseUrl}/health`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) {
         return {

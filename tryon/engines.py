@@ -139,7 +139,12 @@ class CatVTONEngine:
         if not torch.cuda.is_available():
             raise RuntimeError("CatVTON needs a CUDA GPU. Set TRYON_ENGINE=mock to develop without one.")
 
-        repo_path = snapshot_download(repo_id=self.attn_model)
+        # A local folder (download_models.py) or a Hugging Face model name.
+        repo_path = (
+            self.attn_model
+            if os.path.isdir(self.attn_model)
+            else snapshot_download(repo_id=self.attn_model)
+        )
         self._pipeline = CatVTONPipeline(
             base_ckpt=self.base_model,
             attn_ckpt=repo_path,
@@ -187,7 +192,28 @@ class CatVTONEngine:
                 guidance_scale=options.guidance,
                 generator=generator,
             )[0]
-            return result.convert("RGB")
+            result = result.convert("RGB")
+            if self._is_blocked(result):
+                raise RuntimeError(
+                    "the safety filter blocked this result, try another photo or piece"
+                )
+            return result
+
+    def _is_blocked(self, result: Image.Image) -> bool:
+        """CatVTON's safety filter swaps the result for a placeholder picture.
+
+        Without this check the placeholder would be saved as the user's look
+        and used as the person photo for the next garment.
+        """
+        path = os.path.join(self.repo, "resource", "img", "NSFW.jpg")
+        if not os.path.isfile(path):
+            return False
+        small = (48, 64)
+        placeholder = Image.open(path).convert("RGB").resize(small)
+        difference = np.asarray(placeholder, dtype=np.int16) - np.asarray(
+            result.resize(small), dtype=np.int16
+        )
+        return float(np.abs(difference).mean()) < 4.0
 
     def describe(self) -> dict:
         info = {

@@ -1,0 +1,36 @@
+# Everything CatVTON needs on a Linux GPU machine (Python 3.10).
+# modal_app.py installs this file; use it on any other GPU machine too.
+# Detectron2 is installed separately because it compiles against torch.
+torch==2.4.1
+torchvision==0.19.1
+diffusers==0.29.2
+transformers==4.42.4
+accelerate==0.31.0
+huggingface_hub==0.23.4
+safetensors>=0.4.3
+numpy==1.26.4
+pillow==10.4.0
+opencv-python-headless==4.10.0.84
+scipy==1.13.1
+scikit-image==0.24.0
+matplotlib==3.9.1
+PyYAML==6.0.1
+tqdm==4.66.4
+
+# Detectron2 and DensePose (the body map used to find where clothes go)
+fvcore==0.1.5.post20221221
+iopath==0.1.9
+omegaconf==2.3.0
+hydra-core==1.3.2
+pycocotools==2.0.8
+cloudpickle==3.0.0
+termcolor==2.4.0
+tabulate==0.9.0
+yacs==0.1.8
+packaging>=24.0
+av==12.3.0
+
+# Build tools for Detectron2 (it still imports pkg_resources)
+setuptools==69.5.1
+wheel
+ninja
