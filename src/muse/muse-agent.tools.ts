@@ -53,7 +53,7 @@ export const AGENT_TOOL_DECLARATIONS = [
         occasion: {
           type: 'string',
           description:
-            'casual | smart-casual | work | formal | wedding | or short label',
+            'casual | smart-casual | work | formal | athletic | wedding | or short label',
         },
         season: {
           type: 'string',
@@ -503,7 +503,7 @@ export async function executeAgentTool(input: {
           const rec = await muse.recommend({
             user_id: session.userId,
             wardrobe: session.wardrobe,
-            occasion: session.context.occasion ?? 'casual',
+            occasion: normalizeChatOccasion(session.context.occasion, 'casual'),
             weather: weatherCtx,
             limit: 4,
             profile: session.profile,
@@ -693,10 +693,12 @@ export async function executeAgentTool(input: {
       const body: Record<string, unknown> = {
         user_id: session.userId,
         wardrobe: session.wardrobe,
-        occasion:
+        occasion: normalizeChatOccasion(
           typeof args.occasion === 'string'
             ? args.occasion
-            : (session.context.occasion ?? 'smart-casual'),
+            : session.context.occasion,
+          'smart-casual',
+        ),
         season: typeof args.season === 'string' ? args.season : undefined,
         weather: {
           ...(typeof temperature_c === 'number' ? { temperature_c } : {}),
@@ -822,7 +824,7 @@ export async function executeAgentTool(input: {
             return {
               date: row.date,
               label: row.label,
-              occasion: row.occasion ?? 'smart-casual',
+              occasion: normalizeChatOccasion(row.occasion, 'smart-casual'),
               weather: {
                 ...(typeof row.temperature_c === 'number'
                   ? { temperature_c: row.temperature_c }
@@ -959,6 +961,19 @@ function asStringArray(value: unknown): string[] {
 function clampInt(value: number, min: number, max: number) {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+const ATHLETIC_OCCASION_RE =
+  /\b(gym|workout|work\s*out|sport|sports|sporty|training|train|fitness|running|run|jog|jogging|yoga|pilates|exercise|athletic)\b/i;
+
+export function normalizeChatOccasion(
+  value: unknown,
+  fallback = 'smart-casual',
+): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return fallback;
+  if (ATHLETIC_OCCASION_RE.test(raw)) return 'athletic';
+  return raw;
 }
 
 function formatOccasionLabel(value: string) {
