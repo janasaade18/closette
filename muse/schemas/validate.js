@@ -14,6 +14,7 @@ const REQUEST_FIELDS = new Set([
   "personalization",
   "marketplace",
   "marketplace_products",
+  "recent_outfits",
 ]);
 
 const PROFILE_FIELDS = [
@@ -121,6 +122,52 @@ function readGarment(value, index, errors) {
       }
     }
   }
+}
+
+function readRecentOutfits(value, errors) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    errors.recent_outfits = "must be an array";
+    return [];
+  }
+  if (value.length > 14) {
+    errors.recent_outfits = "must contain at most 14 entries";
+    return [];
+  }
+  const cleaned = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const entry = value[index];
+    const field = `recent_outfits[${index}]`;
+    if (!isObject(entry)) {
+      errors[field] = "must be an object";
+      continue;
+    }
+    const validDays =
+      Number.isInteger(entry.days_ago) && entry.days_ago >= 1 && entry.days_ago <= 14;
+    if (!validDays) {
+      errors[`${field}.days_ago`] = "must be an integer from 1 to 14";
+    }
+    let items = [];
+    if (!Array.isArray(entry.items)) {
+      errors[`${field}.items`] = "must be an array of non-empty strings";
+    } else if (entry.items.length > 12) {
+      errors[`${field}.items`] = "must contain at most 12 items";
+    } else {
+      const parsed = readStringArray(entry.items, `${field}.items`, errors);
+      if (parsed) items = parsed;
+    }
+    if (typeof entry.worn !== "boolean") {
+      errors[`${field}.worn`] = "must be a boolean";
+    }
+    if (validDays && typeof entry.worn === "boolean" && !errors[`${field}.items`]) {
+      cleaned.push({
+        days_ago: entry.days_ago,
+        items,
+        worn: entry.worn,
+      });
+    }
+  }
+  return cleaned;
 }
 
 export function validateRecommendRequest(body, config) {
@@ -237,6 +284,8 @@ export function validateRecommendRequest(body, config) {
     errors.marketplace_products = "must be an array";
   }
 
+  const recentOutfits = readRecentOutfits(body.recent_outfits, errors);
+
   if (Object.keys(errors).length) {
     return { error: apiError(400, "invalid_request", "The recommendation request is invalid.", errors) };
   }
@@ -263,6 +312,7 @@ export function validateRecommendRequest(body, config) {
       preferencesOverride: preferences ?? {},
       marketplace,
       marketplaceProducts: Array.isArray(body.marketplace_products) ? body.marketplace_products : null,
+      recentOutfits,
       unknownFields: unknown,
     },
   };

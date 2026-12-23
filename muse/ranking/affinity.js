@@ -1,4 +1,5 @@
 import { KNOWN_OCCASIONS, listsColor } from "../schemas/constants.js";
+import { DEFAULT_ROTATION_CONFIG, pieceRotationPenalty } from "./rotation.js";
 /** Soft formality affinity. Hard rejects live in compatibility_rules, not here. */
 export const FORMALITY_RANK = {
   casual: { casual: 1, "smart-casual": 0.75, work: 0.35, formal: 0.1, athletic: 0.7 },
@@ -26,7 +27,7 @@ export function occasionFallbackOrder(occasion) {
     .sort((a, b) => (row[b] ?? 0) - (row[a] ?? 0));
 }
 
-export function itemPreScore(item, context, profile) {
+export function itemPreScore(item, context, profile, config = null) {
   let score = 0;
   const affinity = formalityAffinity(context.occasion, item.formality);
   if (affinity != null) score += affinity;
@@ -45,6 +46,11 @@ export function itemPreScore(item, context, profile) {
       (item.temperatureMin == null || temp >= item.temperatureMin) &&
       (item.temperatureMax == null || temp <= item.temperatureMax);
     if (fits) score += 1;
+  }
+  const rotationConfig = config?.rotation ?? DEFAULT_ROTATION_CONFIG;
+  const penalty = pieceRotationPenalty(item, context?.recentOutfits, rotationConfig);
+  if (penalty > 0) {
+    score -= penalty * (rotationConfig.preScoreMultiplier ?? 4);
   }
   return score;
 }

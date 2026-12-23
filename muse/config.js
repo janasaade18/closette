@@ -46,6 +46,23 @@ export function defaultConfig() {
     travelMaxItems: runtime.travel_max_items ?? 16,
     travelMaxWeightKg: runtime.travel_max_weight_kg ?? null,
     travelCandidatesPerDay: runtime.travel_candidates_per_day ?? 4,
+    rotation: {
+      top: {
+        penalty: runtime.rotation?.top?.penalty ?? 0.3,
+        days: runtime.rotation?.top?.days ?? 5,
+      },
+      bottom: {
+        penalty: runtime.rotation?.bottom?.penalty ?? 0.15,
+        days: runtime.rotation?.bottom?.days ?? 3,
+      },
+      pair: {
+        penalty: runtime.rotation?.pair?.penalty ?? 0.2,
+        days: runtime.rotation?.pair?.days ?? 7,
+      },
+      shownFactor: runtime.rotation?.shownFactor ?? 0.5,
+      maxOutfitPenalty: runtime.rotation?.maxOutfitPenalty ?? 0.4,
+      preScoreMultiplier: runtime.rotation?.preScoreMultiplier ?? 4,
+    },
     weights: { ...weightsDoc.weights },
     feedbackAdjustmentWeight: weightsDoc.feedback_adjustment_weight,
     uninformedScore: weightsDoc.uninformed_score,

@@ -11,6 +11,7 @@ import {
   AgentSession,
   executeAgentTool,
   normalizeChatOccasion,
+  validateRecentOutfits,
   type ToolExecution,
 } from './muse-agent.tools';
 import { MuseHttpClient } from './muse-http.client';
@@ -110,6 +111,12 @@ export class MuseChatService {
       throw new BadRequestException('message is required');
     }
 
+    const recentOutfits = validateRecentOutfits(
+      dto.recent_outfits !== undefined
+        ? dto.recent_outfits
+        : dto.context?.recent_outfits,
+    );
+
     if (OFF_TOPIC.test(message)) {
       return {
         text: 'I only help with Closette fashion and personal styling. Ask me about outfits, wardrobe, weather, travel looks, or shopping for your closet.',
@@ -180,6 +187,7 @@ export class MuseChatService {
       memorySummary:
         typeof dto.memorySummary === 'string' ? dto.memorySummary.trim() : '',
       memoryFacts,
+      recentOutfits,
     };
 
     // Ensure session weather matches the user's home location (app chip or live fetch).

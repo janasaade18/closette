@@ -5,6 +5,7 @@ import { marketplaceAffinity } from "../marketplace/affinity.js";
 import { personalizeScore } from "../personalization/fit.js";
 import { average, clamp01, round4 } from "../util.js";
 import { buildLearnedVector, scoreLearnedVector } from "./learned.js";
+import { outfitDaysSinceWorn, outfitRotationPenalty } from "./rotation.js";
 
 export function pairHarmony(left, right) {
   if (left === right) return 0.85;
@@ -320,6 +321,14 @@ export function scoreOutfit(outfit, context, profile, events, config, learnedMod
     signalsUsed.push("missing_cool_layer");
   }
 
+  // Rotation applies LAST, after all other adjustments and clamping to 1.0.
+  score = round4(clamp01(score));
+  const rotationPenalty = outfitRotationPenalty(outfit, context?.recentOutfits, config?.rotation);
+  if (rotationPenalty > 0) {
+    score = round4(Math.max(0, score - rotationPenalty));
+    signalsUsed.push("rotation");
+  }
+
   let explanation = reasonsFor(features, feedback, context, config);
   if (learnedApplied) {
     explanation.reasons = [
@@ -349,6 +358,7 @@ export function scoreOutfit(outfit, context, profile, events, config, learnedMod
       ...features,
       feedback_affinity: feedback.value,
       marketplace_affinity: market.value,
+      rotation_penalty: rotationPenalty,
     },
     signals_used: signalsUsed,
     feedback_applied: feedback.value != null || personalizationApplied || market.value != null,
@@ -364,12 +374,13 @@ export function rankOutfits(candidates, context, profile, events, config, learne
   const ranked = candidates.map((candidate) =>
     scoreOutfit(candidate, context, profile, events, config, learnedModel, userModel),
   );
-  // TODO: DAILY-2 adds recently worn
+  const daysSince = (outfit) => outfitDaysSinceWorn(outfit, context?.recentOutfits);
   ranked.sort(
     (a, b) =>
       b.score - a.score ||
       (b.features?.style_match ?? 0) - (a.features?.style_match ?? 0) ||
       (b.features?.color_preference ?? 0) - (a.features?.color_preference ?? 0) ||
+      daysSince(b) - daysSince(a) ||
       a.outfitId.localeCompare(b.outfitId),
   );
   return ranked;

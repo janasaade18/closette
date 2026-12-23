@@ -412,13 +412,17 @@ export function recommend(request, deps = {}) {
     };
   };
 
-  let attempt = runForContext(value.context);
+  const baseContext = value.recentOutfits?.length
+    ? { ...value.context, recentOutfits: value.recentOutfits }
+    : value.context;
+
+  let attempt = runForContext(baseContext);
   let occasionUsed = occasionRequested;
   let occasionFallback = false;
 
   if (!attempt.selected.length && occasionRequested) {
     for (const candidateOccasion of occasionFallbackOrder(occasionRequested)) {
-      const retry = runForContext({ ...value.context, occasion: candidateOccasion });
+      const retry = runForContext({ ...baseContext, occasion: candidateOccasion });
       if (retry.selected.length) {
         attempt = retry;
         occasionUsed = candidateOccasion;
