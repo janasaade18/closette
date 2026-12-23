@@ -4,6 +4,7 @@
  */
 import { COLOR_FAMILIES, NEUTRAL_COLORS } from "../schemas/constants.js";
 import { formalityAffinity } from "../ranking/affinity.js";
+import { itemColorPreference, itemStyleMatch } from "../ranking/rank.js";
 import { clamp01, round4 } from "../util.js";
 
 function pairHarmony(left, right) {
@@ -109,7 +110,13 @@ function weatherLayerBoost(product, context) {
   return 0.55;
 }
 
-export function complementScore(product, wardrobeItems, context, constraints = {}) {
+/**
+ * Complement weights (sum = 1.00):
+ * - slot 0.18, color harmony 0.14, occasion 0.13, formality cohesion 0.12
+ * - style match 0.12, favorite color 0.10 (shared rank.js helpers)
+ * - weather layer 0.09, price 0.07, temperature range 0.05
+ */
+export function complementScore(product, wardrobeItems, context, constraints = {}, profile = null) {
   const roles = wardrobeRoles(wardrobeItems);
   const colors = wardrobeColors(wardrobeItems);
   const slot = slotNeed(product, roles);
@@ -126,24 +133,30 @@ export function complementScore(product, wardrobeItems, context, constraints = {
       : 0.55;
   const cohesion = formalityCohesion(product, wardrobeItems);
   const layer = weatherLayerBoost(product, context);
+  const styleRaw = itemStyleMatch(product, profile);
+  const style = styleRaw == null ? 0.55 : styleRaw;
+  const favColorRaw = itemColorPreference(product, profile);
+  const favoriteColor = favColorRaw == null ? 0.55 : favColorRaw;
   const raw =
-    0.22 * slot +
-    0.18 * color +
-    0.16 * occasion +
-    0.14 * cohesion +
-    0.12 * layer +
-    0.1 * price +
-    0.08 * weather;
+    0.18 * slot +
+    0.14 * color +
+    0.13 * occasion +
+    0.12 * cohesion +
+    0.12 * style +
+    0.1 * favoriteColor +
+    0.09 * layer +
+    0.07 * price +
+    0.05 * weather;
   return {
     score: round4(clamp01(raw)),
-    parts: { slot, color, occasion, cohesion, layer, price, weather },
+    parts: { slot, color, occasion, cohesion, style, favoriteColor, layer, price, weather },
   };
 }
 
-export function retrieveComplements(products, wardrobeItems, context, constraints, limit = 24) {
+export function retrieveComplements(products, wardrobeItems, context, constraints, limit = 24, profile = null) {
   const ranked = products
     .map((product) => {
-      const scored = complementScore(product, wardrobeItems, context, constraints);
+      const scored = complementScore(product, wardrobeItems, context, constraints, profile);
       return { product, ...scored };
     })
     // Drop hard formality clashes (suit/blazer vs jeans+tee) from buy suggestions too.

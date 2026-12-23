@@ -30,6 +30,13 @@ function pushOnce(reasons, rule) {
   if (!reasons.includes(rule)) reasons.push(rule);
 }
 
+function isAthleticDisallowedFootwear(item) {
+  if (!item) return false;
+  if (item.subcategory === "heels" || item.subcategory === "formal-shoes") return true;
+  const isFootwear = item.role === "footwear" || item.category === "footwear";
+  return isFootwear && item.formality === "formal";
+}
+
 /**
  * Item-level hard rules. A rule fires only when the garment and the request
  * both carry the field that rule reads. Missing metadata is not a violation.
@@ -62,6 +69,9 @@ export function itemViolations(item, context, profile, config) {
   if (occasion && item.formality && occasion.reject_formality.includes(item.formality)) {
     pushOnce(reasons, RULE.occasionFormality);
   }
+  if (context.occasion === "athletic" && isAthleticDisallowedFootwear(item)) {
+    pushOnce(reasons, RULE.occasionFormality);
+  }
 
   const temp = context.weather?.temperature_c;
   if (typeof temp === "number") {
@@ -82,10 +92,13 @@ export function itemViolations(item, context, profile, config) {
   return reasons;
 }
 
-export function outfitViolations(outfit) {
+export function outfitViolations(outfit, context = null) {
   const reasons = [];
   const ids = outfit.items.map((item) => item.id);
   if (new Set(ids).size !== ids.length) pushOnce(reasons, RULE.duplicateGarment);
+  if (context?.occasion === "athletic" && outfit.items.some((item) => isAthleticDisallowedFootwear(item))) {
+    pushOnce(reasons, RULE.occasionFormality);
+  }
   for (const item of outfit.items) {
     for (const other of outfit.items) {
       if (other.id === item.id) continue;

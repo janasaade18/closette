@@ -10,6 +10,7 @@ import {
   AGENT_TOOL_DECLARATIONS,
   AgentSession,
   executeAgentTool,
+  normalizeChatOccasion,
   type ToolExecution,
 } from './muse-agent.tools';
 import { MuseHttpClient } from './muse-http.client';
@@ -286,7 +287,10 @@ export class MuseChatService {
       const execution = await executeAgentTool({
         name: 'recommend_outfits',
         args: {
-          occasion: session.context.occasion ?? 'smart-casual',
+          occasion: normalizeChatOccasion(
+            session.context.occasion,
+            'smart-casual',
+          ),
           prefer_another: false,
         },
         session,

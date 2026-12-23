@@ -18,6 +18,7 @@ function product(id: string, fields: Partial<Row> = {}): Row {
     subcategory: null,
     primary_color: null,
     details_detected: false,
+    corrected_fields: [],
     ...fields,
   };
 }
@@ -192,6 +193,46 @@ describe('ProductPhotoService', () => {
     expect(rows[0].photo_status).toBe('approved');
     expect(rows[0].subcategory).toBe('polo');
     expect(rows[0].primary_color).toBe('navy');
+  });
+
+  it('never overwrites fields listed in corrected_fields on re-check', async () => {
+    rows = [
+      product('one', {
+        photo_status: 'approved',
+        photo_check_requested: true,
+        details_detected: true,
+        subcategory: 'blouse',
+        primary_color: 'olive',
+        pattern: 'floral',
+        corrected_fields: ['primary_color', 'pattern'],
+      }),
+    ];
+    answer(APPROVED);
+    await service().round();
+    expect(rows[0].photo_status).toBe('approved');
+    // Uncorrected field updates from ML; brand-corrected fields stay untouched.
+    expect(rows[0].subcategory).toBe('t-shirt');
+    expect(rows[0].primary_color).toBe('olive');
+    expect(rows[0].pattern).toBe('floral');
+  });
+
+  it('leaves all three detected fields alone when all are in corrected_fields', async () => {
+    rows = [
+      product('one', {
+        photo_status: 'approved',
+        photo_check_requested: true,
+        details_detected: true,
+        subcategory: 'polo',
+        primary_color: 'navy',
+        pattern: 'striped',
+        corrected_fields: ['subcategory', 'primary_color', 'pattern'],
+      }),
+    ];
+    answer(APPROVED);
+    await service().round();
+    expect(rows[0].subcategory).toBe('polo');
+    expect(rows[0].primary_color).toBe('navy');
+    expect(rows[0].pattern).toBe('striped');
   });
 
   it('skips products without a photo and those already decided', async () => {

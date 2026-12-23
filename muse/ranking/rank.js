@@ -29,13 +29,18 @@ function occasionMatch(outfit, context) {
   return scores.length ? average(scores) : null;
 }
 
+export function itemStyleMatch(item, profile) {
+  if (!profile?.preferredStyles?.length) return null;
+  if (!item?.styleTags?.length) return null;
+  return item.styleTags.some((tag) => profile.preferredStyles.includes(tag)) ? 1 : 0.25;
+}
+
 function styleMatch(outfit, profile) {
   if (!profile.preferredStyles.length) return null;
   const scores = [];
   for (const item of outfit.items) {
-    if (!item.styleTags.length) continue;
-    const hit = item.styleTags.some((tag) => profile.preferredStyles.includes(tag));
-    scores.push(hit ? 1 : 0.25);
+    const score = itemStyleMatch(item, profile);
+    if (score != null) scores.push(score);
   }
   return scores.length ? average(scores) : null;
 }
@@ -52,20 +57,27 @@ function typeMatch(outfit, profile) {
   return hits.length / known.length;
 }
 
+export function itemColorPreference(item, profile) {
+  const favorite = profile?.favoriteColors ?? [];
+  const disliked = profile?.dislikedColors ?? [];
+  if (!favorite.length && !disliked.length) return null;
+  const primary = item?.colors?.primary;
+  if (!primary) return null;
+  if (listsColor(disliked, primary)) return 0;
+  if (listsColor(favorite, primary)) return 1;
+  const secondary = item?.colors?.secondary ?? [];
+  if (secondary.some((color) => listsColor(disliked, color))) return 0.2;
+  if (secondary.some((color) => listsColor(favorite, color))) return 0.7;
+  if (!favorite.length) return 0.6;
+  return 0.45;
+}
+
 function colorPreference(outfit, profile) {
   if (!profile.favoriteColors.length && !profile.dislikedColors.length) return null;
-  const known = outfit.items.filter((item) => item.colors.primary);
-  if (!known.length) return null;
-  const scores = known.map((item) => {
-    const primary = item.colors.primary;
-    if (listsColor(profile.dislikedColors, primary)) return 0;
-    if (listsColor(profile.favoriteColors, primary)) return 1;
-    if (item.colors.secondary.some((color) => listsColor(profile.dislikedColors, color))) return 0.2;
-    if (item.colors.secondary.some((color) => listsColor(profile.favoriteColors, color))) return 0.7;
-    if (!profile.favoriteColors.length) return 0.6;
-    return 0.45;
-  });
-  return average(scores);
+  const scores = outfit.items
+    .map((item) => itemColorPreference(item, profile))
+    .filter((value) => value != null);
+  return scores.length ? average(scores) : null;
 }
 
 function colorHarmony(outfit) {
@@ -352,7 +364,14 @@ export function rankOutfits(candidates, context, profile, events, config, learne
   const ranked = candidates.map((candidate) =>
     scoreOutfit(candidate, context, profile, events, config, learnedModel, userModel),
   );
-  ranked.sort((a, b) => b.score - a.score || a.outfitId.localeCompare(b.outfitId));
+  // TODO: DAILY-2 adds recently worn
+  ranked.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.features?.style_match ?? 0) - (a.features?.style_match ?? 0) ||
+      (b.features?.color_preference ?? 0) - (a.features?.color_preference ?? 0) ||
+      a.outfitId.localeCompare(b.outfitId),
+  );
   return ranked;
 }
 

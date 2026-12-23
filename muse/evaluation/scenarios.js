@@ -122,11 +122,11 @@ export const scenarios = [
     title: "No outfit survives the hard rules",
     request: request(
       [
-        piece("top", "top", { formality: "casual" }),
+        piece("top", "top", { formality: "casual", incompatible_with: ["bottom"] }),
         piece("bottom", "bottom", { formality: "casual" }),
         piece("shoes", "shoes", { formality: "casual" }),
       ],
-      { occasion: "formal" },
+      { occasion: "casual" },
     ),
     check(body) {
       const problems = [];

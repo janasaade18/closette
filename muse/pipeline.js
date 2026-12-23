@@ -1,9 +1,10 @@
 import { defaultConfig } from "./config.js";
 import { normalizeGarment } from "./schemas/garment.js";
 import { validateRecommendRequest } from "./schemas/validate.js";
-import { API_VERSION, MODEL_VERSION, normToken } from "./schemas/constants.js";
+import { API_VERSION, MODEL_VERSION, normStyle, normToken } from "./schemas/constants.js";
 import { partitionItems, outfitViolations } from "./compatibility_rules/rules.js";
 import { generateCandidates } from "./candidate_generation/generate.js";
+import { occasionFallbackOrder } from "./ranking/affinity.js";
 import { rankOutfits, selectDiverse } from "./ranking/rank.js";
 import { defaultLearnedWeightsPath, loadLearnedModel } from "./ranking/learned.js";
 import { fitUserLinUCB } from "./personalization/fit.js";
@@ -43,6 +44,11 @@ function list(value) {
   return value.map((entry) => normToken(entry)).filter(Boolean);
 }
 
+function styleList(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((entry) => normStyle(entry)).filter(Boolean))];
+}
+
 function idList(value) {
   if (!Array.isArray(value)) return [];
   return value.map((entry) => (typeof entry === "string" ? entry.trim() : "")).filter(Boolean);
@@ -55,7 +61,7 @@ export function buildProfile(input) {
   const genderRaw = pick("gender");
   const profile = {
     gender: typeof genderRaw === "string" && genderRaw.trim() ? genderRaw.trim().toLowerCase() : null,
-    preferredStyles: list(pick("preferred_styles")),
+    preferredStyles: styleList(pick("preferred_styles")),
     favoriteColors: list(pick("favorite_colors")),
     dislikedColors: list(pick("disliked_colors")),
     preferredGarmentTypes: list(pick("preferred_garment_types")),
@@ -282,10 +288,15 @@ export function recommend(request, deps = {}) {
 
   const scoreMeta = useLearned ? LEARNED_SCORE_META : null;
 
+  const occasionRequested = value.context.occasion ?? null;
+
   if (resolved.items.length === 0) {
     const recommendationId = recommendationIdFor(value.userId, value.context, []);
     return envelope("empty_wardrobe", {
       recommendation_id: recommendationId,
+      occasion_requested: occasionRequested,
+      occasion_used: occasionRequested,
+      occasion_fallback: false,
       recommendations: [],
       ranking: rankingMeta,
       warnings,
@@ -297,10 +308,137 @@ export function recommend(request, deps = {}) {
   const normalized = resolved.items
     .map((raw) => normalizeGarment(raw))
     .map((item) => applyClimateDefaults(item));
-  const { eligible, excluded } = partitionItems(normalized, value.context, profile, config);
   const tempC = value.context.weather?.temperature_c;
-  const weatherExcluded = excluded.filter((row) => row.rules.includes(RULE.temperatureRange));
   const advice = weatherAdvice(tempC, value.context.weather?.condition);
+
+  const runForContext = (effectiveContext) => {
+    const { eligible, excluded } = partitionItems(normalized, effectiveContext, profile, config);
+    const weatherExcluded = excluded.filter((row) => row.rules.includes(RULE.temperatureRange));
+
+    let generated;
+    let marketplaceRejected = [];
+    let retrievedComplements = [];
+    let catalogMissing = false;
+    let productsConsidered = 0;
+
+    if (marketplaceOn) {
+      const catalog = resolveMarketplaceCatalog(value, deps, config);
+      const rawProducts = catalog ? catalog.list() : [];
+      const constraints = {
+        budgetMax: marketplaceOpts?.budgetMax ?? null,
+        budgetMin: marketplaceOpts?.budgetMin ?? null,
+        sizes: marketplaceOpts?.sizes ?? [],
+        categories: marketplaceOpts?.categories ?? [],
+        requireInStock: true,
+        gender: profile.gender,
+      };
+      const filtered = filterMarketplaceProducts(rawProducts, constraints, effectiveContext, config);
+      marketplaceRejected = filtered.rejected;
+      const limit = marketplaceOpts?.maxProducts ?? config.marketplaceMaxProducts ?? 24;
+      retrievedComplements = retrieveComplements(
+        filtered.accepted,
+        eligible,
+        effectiveContext,
+        constraints,
+        limit,
+        profile,
+      );
+      const products = retrievedComplements.map((row) => row.product);
+      productsConsidered = products.length;
+
+      // Closet-first: mixed outfits only gap-fill missing roles (see mix.js).
+      const includeMixed = marketplaceOpts?.includeMixed !== false;
+      if (includeMixed && products.length) {
+        const mixConfig = {
+          ...config,
+          marketplaceEnabled: true,
+          marketplaceMaxItemsPerOutfit: config.marketplaceMaxItemsPerOutfit,
+          marketplaceMaxMixedCandidates: config.marketplaceMaxMixedCandidates,
+        };
+        generated = generateMixedCandidates(eligible, products, effectiveContext, profile, mixConfig).all;
+      } else {
+        generated = generateMixedCandidates(eligible, [], effectiveContext, profile, config).wardrobeOnly;
+      }
+
+      if (!catalog && !value.marketplaceProducts) {
+        catalogMissing = true;
+      }
+    } else {
+      generated = generateCandidates(eligible, effectiveContext, profile, config).map((outfit) => ({
+        ...outfit,
+        mixed: false,
+        marketplace_ids: [],
+      }));
+    }
+
+    const candidates = generated.filter((outfit) => {
+      if (outfitViolations(outfit, effectiveContext).length > 0) return false;
+      // Keep the athletic footwear rule even if athletic fell back to a nearby occasion.
+      if (occasionRequested === "athletic" && outfitViolations(outfit, value.context).length > 0) {
+        return false;
+      }
+      return true;
+    });
+    const ranked = rankOutfits(candidates, effectiveContext, profile, history, config, learnedModel, userModel);
+    const coolNeed =
+      effectiveContext.weather?.condition === "rain" ||
+      effectiveContext.weather?.condition === "snow" ||
+      effectiveContext.weather?.condition === "cold" ||
+      (typeof tempC === "number" && tempC <= (config.coldTempC ?? 18));
+    // Closet-first: wardrobe-only leads. Prefer owned layers on cool days before shop fills.
+    const rankedForSelect = (() => {
+      const wardrobe = ranked.filter((outfit) => !outfit.mixed);
+      const mixed = ranked.filter((outfit) => outfit.mixed);
+      const preferLayer = (rows) => {
+        if (!coolNeed) return rows;
+        const layered = rows.filter((outfit) => outfit.roles?.outerwear);
+        if (!layered.length) return rows;
+        return [...layered, ...rows.filter((outfit) => !outfit.roles?.outerwear)];
+      };
+      if (wardrobe.length) return [...preferLayer(wardrobe), ...preferLayer(mixed)];
+      return preferLayer(ranked);
+    })();
+    const selected = selectDiverse(rankedForSelect, value.limit, config);
+    return {
+      eligible,
+      excluded,
+      weatherExcluded,
+      marketplaceRejected,
+      retrievedComplements,
+      productsConsidered,
+      catalogMissing,
+      ranked,
+      selected,
+    };
+  };
+
+  let attempt = runForContext(value.context);
+  let occasionUsed = occasionRequested;
+  let occasionFallback = false;
+
+  if (!attempt.selected.length && occasionRequested) {
+    for (const candidateOccasion of occasionFallbackOrder(occasionRequested)) {
+      const retry = runForContext({ ...value.context, occasion: candidateOccasion });
+      if (retry.selected.length) {
+        attempt = retry;
+        occasionUsed = candidateOccasion;
+        occasionFallback = true;
+        break;
+      }
+    }
+  }
+
+  const {
+    excluded,
+    weatherExcluded,
+    marketplaceRejected,
+    retrievedComplements,
+    productsConsidered,
+    catalogMissing,
+    ranked,
+    selected,
+  } = attempt;
+
   if (weatherExcluded.length) {
     warnings.push({
       code: "weather_excluded_items",
@@ -311,84 +449,16 @@ export function recommend(request, deps = {}) {
       temperature_c: typeof tempC === "number" ? tempC : null,
     });
   }
-
-  let generated;
-  let marketplaceRejected = [];
-  let retrievedComplements = [];
   if (marketplaceOn) {
-    const catalog = resolveMarketplaceCatalog(value, deps, config);
-    const rawProducts = catalog ? catalog.list() : [];
-    const constraints = {
-      budgetMax: marketplaceOpts?.budgetMax ?? null,
-      budgetMin: marketplaceOpts?.budgetMin ?? null,
-      sizes: marketplaceOpts?.sizes ?? [],
-      categories: marketplaceOpts?.categories ?? [],
-      requireInStock: true,
-      gender: profile.gender,
-    };
-    const filtered = filterMarketplaceProducts(rawProducts, constraints, value.context, config);
-    marketplaceRejected = filtered.rejected;
-    const limit = marketplaceOpts?.maxProducts ?? config.marketplaceMaxProducts ?? 24;
-    retrievedComplements = retrieveComplements(
-      filtered.accepted,
-      eligible,
-      value.context,
-      constraints,
-      limit,
-    );
-    const products = retrievedComplements.map((row) => row.product);
-    rankingMeta.marketplace_products_considered = products.length;
+    rankingMeta.marketplace_products_considered = productsConsidered;
     rankingMeta.marketplace_rejected = marketplaceRejected.length;
-
-    // Closet-first: mixed outfits only gap-fill missing roles (see mix.js).
-    const includeMixed = marketplaceOpts?.includeMixed !== false;
-    if (includeMixed && products.length) {
-      const mixConfig = {
-        ...config,
-        marketplaceEnabled: true,
-        marketplaceMaxItemsPerOutfit: config.marketplaceMaxItemsPerOutfit,
-        marketplaceMaxMixedCandidates: config.marketplaceMaxMixedCandidates,
-      };
-      generated = generateMixedCandidates(eligible, products, value.context, profile, mixConfig).all;
-    } else {
-      generated = generateMixedCandidates(eligible, [], value.context, profile, config).wardrobeOnly;
-    }
-
-    if (!catalog && !value.marketplaceProducts) {
+    if (catalogMissing) {
       warnings.push({
         code: "marketplace_catalog_unavailable",
         message: "Marketplace mode was requested and no catalog was available.",
       });
     }
-  } else {
-    generated = generateCandidates(eligible, value.context, profile, config).map((outfit) => ({
-      ...outfit,
-      mixed: false,
-      marketplace_ids: [],
-    }));
   }
-
-  const candidates = generated.filter((outfit) => outfitViolations(outfit).length === 0);
-  const ranked = rankOutfits(candidates, value.context, profile, history, config, learnedModel, userModel);
-  const coolNeed =
-    value.context.weather?.condition === "rain" ||
-    value.context.weather?.condition === "snow" ||
-    value.context.weather?.condition === "cold" ||
-    (typeof tempC === "number" && tempC <= (config.coldTempC ?? 18));
-  // Closet-first: wardrobe-only leads. Prefer owned layers on cool days before shop fills.
-  const rankedForSelect = (() => {
-    const wardrobe = ranked.filter((outfit) => !outfit.mixed);
-    const mixed = ranked.filter((outfit) => outfit.mixed);
-    const preferLayer = (rows) => {
-      if (!coolNeed) return rows;
-      const layered = rows.filter((outfit) => outfit.roles?.outerwear);
-      if (!layered.length) return rows;
-      return [...layered, ...rows.filter((outfit) => !outfit.roles?.outerwear)];
-    };
-    if (wardrobe.length) return [...preferLayer(wardrobe), ...preferLayer(mixed)];
-    return preferLayer(ranked);
-  })();
-  const selected = selectDiverse(rankedForSelect, value.limit, config);
   rankingMeta.feedback_applied = selected.some((outfit) => outfit.feedback_applied);
   rankingMeta.personalization_applied = selected.some((outfit) => outfit.personalization_applied);
   const usage = summarizeMarketplaceUsage(selected);
@@ -466,6 +536,9 @@ export function recommend(request, deps = {}) {
 
   const body = {
     recommendation_id: recommendationId,
+    occasion_requested: occasionRequested,
+    occasion_used: occasionUsed,
+    occasion_fallback: occasionFallback,
     recommendations: selected.map((outfit) => publicOutfit(outfit, effectiveModelVersion)),
     ranking: rankingMeta,
     warnings,
