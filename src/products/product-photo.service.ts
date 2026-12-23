@@ -35,6 +35,7 @@ type ProductRow = {
   subcategory: string | null;
   primary_color: string | null;
   details_detected: boolean;
+  corrected_fields: string[] | null;
 };
 
 type CheckReply = {
@@ -56,7 +57,7 @@ type CheckReply = {
 class CheckerOffline extends Error {}
 
 const COLUMNS =
-  'id, category, image_path, image_url, photo_status, photo_decided_by, photo_source_url, subcategory, primary_color, details_detected';
+  'id, category, image_path, image_url, photo_status, photo_decided_by, photo_source_url, subcategory, primary_color, details_detected, corrected_fields';
 
 /**
  * Checks product photos in the background. The portal only saves the product;
@@ -136,7 +137,7 @@ export class ProductPhotoService implements OnModuleInit, OnModuleDestroy {
       .order('created_at', { ascending: true })
       .limit(PER_ROUND);
     if (error) throw new Error(error.message);
-    return (data ?? []) as ProductRow[];
+    return data ?? [];
   }
 
   private async checkSafely(row: ProductRow): Promise<void> {
@@ -242,22 +243,30 @@ export class ProductPhotoService implements OnModuleInit, OnModuleDestroy {
     if (error) throw new Error(error.message);
   }
 
-  /** What Muse needs to know. Details that a person typed are left alone. */
+  /** What Muse needs to know. Details that a person typed or corrected are left alone. */
   private details(row: ProductRow, { details }: CheckReply) {
     const typed = Boolean(row.subcategory || row.primary_color);
     if (!details || (typed && !row.details_detected)) return {};
-    return {
+    const corrected = new Set(row.corrected_fields ?? []);
+    const patch: Record<string, unknown> = {
       details_detected: true,
-      subcategory: details.sure ? details.subcategory : null,
-      primary_color: details.color?.primary?.name ?? null,
       secondary_colors: (details.color?.secondary ?? [])
         .map((color) => color.name)
         .filter((name): name is string => Boolean(name)),
-      pattern:
+    };
+    if (!corrected.has('subcategory')) {
+      patch.subcategory = details.sure ? details.subcategory : null;
+    }
+    if (!corrected.has('primary_color')) {
+      patch.primary_color = details.color?.primary?.name ?? null;
+    }
+    if (!corrected.has('pattern')) {
+      patch.pattern =
         details.pattern?.primary === 'unknown'
           ? null
-          : (details.pattern?.primary ?? null),
-    };
+          : (details.pattern?.primary ?? null);
+    }
+    return patch;
   }
 
   private async download(path: string): Promise<Buffer> {
