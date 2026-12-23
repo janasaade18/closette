@@ -2,16 +2,16 @@
 -- No RLS change: owners already update their own products through
 -- brand_products_owner_all, and admins through brand_products_admin_all.
 
-create or replace function public.brand_products_sizes_valid(values text[])
+create or replace function public.brand_products_sizes_valid(input_sizes text[])
 returns boolean
 language sql
 immutable
 set search_path = public
 as $$
-  select values is not null
+  select input_sizes is not null
     and not exists (
       select 1
-      from unnest(values) as item
+      from unnest(input_sizes) as item
       where item is null
          or not (
            item = any(array['XS', 'S', 'M', 'L', 'XL'])
