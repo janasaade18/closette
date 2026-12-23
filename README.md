@@ -29,6 +29,8 @@
 
 Apply `supabase/migrations/20261113_brand_collabs.sql` in the Supabase SQL editor. `SUPABASE_SERVICE_ROLE_KEY` in `.env` is what creates brand logins. Do not put that key in the mobile app.
 
+Payments, commission and brand payouts are set up in [docs/payments.md](docs/payments.md).
+
 Promote an admin, then sign that person in on the app:
 
 ```sql
