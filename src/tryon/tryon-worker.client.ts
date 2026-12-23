@@ -13,6 +13,9 @@ export type WorkerHealth = {
   version: string | null;
 };
 
+/** One garment, including waiting in line for a shared GPU. */
+const DEFAULT_STEP_TIMEOUT_MS = 420_000;
+
 /** HTTP client for the Python try-on worker (tryon/app.py). */
 @Injectable()
 export class TryOnWorkerClient {
@@ -28,7 +31,7 @@ export class TryOnWorkerClient {
     ).replace(/\/$/, '');
     this.apiKey = config.get<string>('TRYON_WORKER_KEY')?.trim() ?? '';
     this.timeoutMs = Number(
-      config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? 240_000,
+      config.get<string>('TRYON_WORKER_TIMEOUT_MS') ?? DEFAULT_STEP_TIMEOUT_MS,
     );
     this.steps = Number(config.get<string>('TRYON_STEPS') ?? 50);
   }

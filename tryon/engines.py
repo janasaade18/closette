@@ -1,4 +1,5 @@
-"""Try-on engines: CatVTON on a GPU, or a mock compositor for development.
+"""Try-on engines: CatVTON on a GPU here, a free hosted model (space_engine.py),
+or a mock compositor for development.
 
 The service runs ONE garment per call. Nest chains calls to dress a person in a
 whole outfit (bottom, then top or dress, then outer layer), feeding each
@@ -100,6 +101,19 @@ class MockEngine:
         return {"engine": self.name, "version": self.version, "device": "cpu"}
 
 
+def is_same_picture(result: Image.Image, path: str) -> bool:
+    """Spot the placeholder CatVTON's safety filter returns instead of a look.
+
+    Without this check it would be saved as the user's look and used as the
+    person photo for the next garment.
+    """
+    small = (48, 64)
+    with Image.open(path) as picture:
+        expected = np.asarray(picture.convert("RGB").resize(small), dtype=np.int16)
+    actual = np.asarray(result.convert("RGB").resize(small), dtype=np.int16)
+    return float(np.abs(expected - actual).mean()) < 4.0
+
+
 class CatVTONEngine:
     """CatVTON (https://github.com/Zheng-Chong/CatVTON) loaded once per process.
 
@@ -139,7 +153,12 @@ class CatVTONEngine:
         if not torch.cuda.is_available():
             raise RuntimeError("CatVTON needs a CUDA GPU. Set TRYON_ENGINE=mock to develop without one.")
 
-        repo_path = snapshot_download(repo_id=self.attn_model)
+        # A local folder (download_models.py) or a Hugging Face model name.
+        repo_path = (
+            self.attn_model
+            if os.path.isdir(self.attn_model)
+            else snapshot_download(repo_id=self.attn_model)
+        )
         self._pipeline = CatVTONPipeline(
             base_ckpt=self.base_model,
             attn_ckpt=repo_path,
@@ -187,7 +206,16 @@ class CatVTONEngine:
                 guidance_scale=options.guidance,
                 generator=generator,
             )[0]
-            return result.convert("RGB")
+            result = result.convert("RGB")
+            if self._is_blocked(result):
+                raise RuntimeError(
+                    "the safety filter blocked this result, try another photo or piece"
+                )
+            return result
+
+    def _is_blocked(self, result: Image.Image) -> bool:
+        path = os.path.join(self.repo, "resource", "img", "NSFW.jpg")
+        return os.path.isfile(path) and is_same_picture(result, path)
 
     def describe(self) -> dict:
         info = {
@@ -206,4 +234,10 @@ def build_engine(kind: str | None = None) -> TryOnEngine:
         return MockEngine()
     if choice == "catvton":
         return CatVTONEngine()
-    raise ValueError(f"Unknown TRYON_ENGINE {choice!r}; use catvton or mock.")
+    if choice == "space":
+        from space_engine import SpaceEngine  # noqa: PLC0415 - it imports this file
+
+        return SpaceEngine()
+    raise ValueError(
+        f"Unknown TRYON_ENGINE {choice!r}; use space, catvton or mock."
+    )

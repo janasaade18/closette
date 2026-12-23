@@ -11,6 +11,51 @@ requests to dress a person in a whole outfit:
 Each step's output photo is the next step's input. Nest caches every step, so
 changing only the jacket costs one GPU run instead of three.
 
+## Free realistic try-ons (Hugging Face)
+
+No GPU and no payment card. Each garment is sent to a public copy of CatVTON on
+[Hugging Face](https://huggingface.co/docs/hub/spaces-zerogpu), which runs it on
+a shared GPU and sends the photo back.
+
+1. Make a free account at huggingface.co and confirm the email.
+2. Create a token at huggingface.co/settings/tokens with the **Read** type. Keep
+   it out of Git and chats.
+3. From this folder, on Windows (Command Prompt):
+
+   ```bat
+   python -m venv .venv
+   .venv\Scripts\activate
+   pip install -r requirements.txt
+   set TRYON_ENGINE=space
+   set HF_TOKEN=<your token>
+   ```
+
+   On macOS or Linux, use `source .venv/bin/activate` and `export` instead of
+   `set`.
+
+4. Try one garment first. It saves `result.png`:
+
+   ```bash
+   python try_one.py me.jpg top.png upper
+   ```
+
+5. Start the worker in the same window:
+
+   ```bash
+   uvicorn app:app --host 0.0.0.0 --port 8095
+   ```
+
+Limits to plan around:
+
+- A free account gets 5 minutes of GPU time a day, reset 24 hours after the
+  first use. An outfit uses one run per garment. Finished looks are cached by
+  Nest, so opening or repeating one costs nothing. **Make the demo looks the day
+  before.**
+- The Space belongs to someone else and can be slow or go offline. If it does,
+  set `TRYON_SPACE=franciszzj/Leffa` to use a different model.
+- **The user's photo leaves our server** and goes to that Space. The app has to
+  say so. Use team members' photos for testing.
+
 ## Run without a GPU (mock engine)
 
 The mock engine pastes the garment over the right body region. It looks like a
@@ -26,31 +71,29 @@ TRYON_ENGINE=mock uvicorn app:app --host 0.0.0.0 --port 8095
 
 In the Nest `.env`: `TRYON_WORKER_URL=http://127.0.0.1:8095`.
 
-## Run CatVTON on a GPU machine
+## Run CatVTON on our own GPU machine
 
-Rent a machine with an NVIDIA GPU (24 GB of VRAM is comfortable; CatVTON's
-authors report it runs in under 8 GB at 1024 x 768). Then:
+For example a university lab machine: Linux, Python 3.10 and an NVIDIA GPU with at least 8 GB of memory:
 
 ```bash
 cd tryon
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# CatVTON's own code provides the pipeline and the body masker.
-git clone https://github.com/Zheng-Chong/CatVTON
-pip install -r CatVTON/requirements.txt   # torch, diffusers, detectron2 deps...
+python3.10 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-gpu.txt
+pip install fastapi==0.116.1 uvicorn==0.35.0 python-multipart==0.0.20
+pip install --no-build-isolation --no-deps \
+  git+https://github.com/facebookresearch/detectron2.git@8b61e102e7708427e039ecd9691bf159f4d34e5d
+python download_models.py $PWD/models
 
 export TRYON_ENGINE=catvton
-export CATVTON_REPO=$PWD/CatVTON
+export CATVTON_REPO=$PWD/models/CatVTON
+export CATVTON_BASE_MODEL=$PWD/models/base
+export CATVTON_ATTN_MODEL=$PWD/models/catvton
+export HF_HOME=$PWD/models/hf HF_HUB_OFFLINE=1
 export TRYON_API_KEY=<long random string, same as TRYON_WORKER_KEY in Nest>
 uvicorn app:app --host 0.0.0.0 --port 8095
 ```
 
-The first start downloads the weights from Hugging Face
-(`booksforcharlie/stable-diffusion-inpainting` and `zhengchong/CatVTON`) and
-loads them onto the GPU. `GET /health` shows `"loaded": true` once ready.
-
-Before the demo, start the machine early and open `/health` once.
+`GET /health` shows `"loaded": true` once the model is ready.
 
 ## API
 
@@ -74,12 +117,14 @@ Returns `image/png` (768 x 1024) with headers `X-Tryon-Engine`,
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TRYON_ENGINE` | `catvton` | `catvton` or `mock` |
-| `CATVTON_REPO` | `./CatVTON` | Path to the cloned CatVTON repository |
-| `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model |
-| `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights (also holds DensePose and SCHP) |
+| `TRYON_ENGINE` | `catvton` | `space` (free), `catvton` (own GPU) or `mock` |
+| `HF_TOKEN` | empty | Hugging Face Read token, for `space` |
+| `TRYON_SPACE` | `multimodalart/CatVTON-zerogpu` | Which Space to use; `franciszzj/Leffa` also works |
+| `CATVTON_REPO` | `./CatVTON` | Folder with CatVTON's code |
+| `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model: a folder or a Hugging Face name |
+| `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights with DensePose and SCHP: a folder or a Hugging Face name |
 | `CATVTON_PRECISION` | `bf16` | `no`, `fp16` or `bf16` |
-| `TRYON_MODEL_VERSION` | `catvton-mix-1` | Change it to invalidate Nest's cache |
+| `TRYON_MODEL_VERSION` | `catvton-mix-1`, or the Space's name | Change it to invalidate Nest's cache |
 | `TRYON_API_KEY` | empty | Shared secret with Nest |
 | `TRYON_WARM_UP` | `1` | Load the model at startup |
 
