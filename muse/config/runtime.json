@@ -27,5 +27,13 @@
   "travel_max_days": 14,
   "travel_max_items": 16,
   "travel_max_weight_kg": null,
-  "travel_candidates_per_day": 4
+  "travel_candidates_per_day": 4,
+  "rotation": {
+    "top": { "penalty": 0.3, "days": 5 },
+    "bottom": { "penalty": 0.15, "days": 3 },
+    "pair": { "penalty": 0.2, "days": 7 },
+    "shownFactor": 0.5,
+    "maxOutfitPenalty": 0.4,
+    "preScoreMultiplier": 4
+  }
 }

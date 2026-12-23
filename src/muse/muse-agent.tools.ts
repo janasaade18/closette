@@ -1,6 +1,110 @@
+import { BadRequestException } from '@nestjs/common';
 import { MuseHttpClient, MuseRecommendResult } from './muse-http.client';
 import { garmentLabel, mergeMemoryFacts } from './muse-reply.util';
 import { WeatherClient } from './weather.client';
+
+export type RecentOutfitEntry = {
+  days_ago: number;
+  items: string[];
+  worn: boolean;
+};
+
+/** Same validation rules as muse/schemas/validate.js. */
+export function validateRecentOutfits(value: unknown): RecentOutfitEntry[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    throw new BadRequestException('recent_outfits must be an array');
+  }
+  if (value.length > 14) {
+    throw new BadRequestException(
+      'recent_outfits must contain at most 14 entries',
+    );
+  }
+  const cleaned: RecentOutfitEntry[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const entry: unknown = value[index];
+    const field = `recent_outfits[${index}]`;
+    if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new BadRequestException(`${field} must be an object`);
+    }
+    const row = entry as Record<string, unknown>;
+    if (
+      typeof row.days_ago !== 'number' ||
+      !Number.isInteger(row.days_ago) ||
+      row.days_ago < 1 ||
+      row.days_ago > 14
+    ) {
+      throw new BadRequestException(
+        `${field}.days_ago must be an integer from 1 to 14`,
+      );
+    }
+    if (!Array.isArray(row.items)) {
+      throw new BadRequestException(
+        `${field}.items must be an array of non-empty strings`,
+      );
+    }
+    if (row.items.length > 12) {
+      throw new BadRequestException(
+        `${field}.items must contain at most 12 items`,
+      );
+    }
+    const items: string[] = [];
+    for (const item of row.items) {
+      if (typeof item !== 'string' || !item.trim()) {
+        throw new BadRequestException(
+          `${field}.items must be an array of non-empty strings`,
+        );
+      }
+      items.push(item.trim());
+    }
+    if (typeof row.worn !== 'boolean') {
+      throw new BadRequestException(`${field}.worn must be a boolean`);
+    }
+    cleaned.push({ days_ago: row.days_ago, items, worn: row.worn });
+  }
+  return cleaned;
+}
+
+const SWAP_ROTATION_RULES: Record<
+  string,
+  { penalty: number; days: number } | undefined
+> = {
+  top: { penalty: 0.3, days: 5 },
+  dress: { penalty: 0.3, days: 5 },
+  bottom: { penalty: 0.15, days: 3 },
+};
+const SWAP_SHOWN_FACTOR = 0.5;
+const NEVER_WORN_DAYS = 15;
+
+export function swapCandidateRotationPenalty(
+  itemId: string,
+  slot: string,
+  recentOutfits: RecentOutfitEntry[],
+): number {
+  const rule = SWAP_ROTATION_RULES[slot];
+  if (!rule || !recentOutfits.length) return 0;
+  let strongest = 0;
+  for (const entry of recentOutfits) {
+    if (!entry.items.includes(itemId)) continue;
+    if (entry.days_ago < 1 || entry.days_ago > rule.days) continue;
+    const faded = rule.penalty * (1 - (entry.days_ago - 1) / rule.days);
+    const effective = entry.worn ? faded : faded * SWAP_SHOWN_FACTOR;
+    if (effective > strongest) strongest = effective;
+  }
+  return strongest;
+}
+
+export function swapCandidateDaysSinceWorn(
+  itemId: string,
+  recentOutfits: RecentOutfitEntry[],
+): number {
+  let minDays = NEVER_WORN_DAYS;
+  for (const entry of recentOutfits) {
+    if (!entry.worn || !entry.items.includes(itemId)) continue;
+    if (entry.days_ago < minDays) minDays = entry.days_ago;
+  }
+  return minDays;
+}
 
 /** Gemini function declarations — full stylist surface; executors call Closette/Muse only. */
 
@@ -207,6 +311,7 @@ export type AgentSession = {
   latestUserMessage?: string;
   memorySummary?: string;
   memoryFacts?: string[];
+  recentOutfits?: RecentOutfitEntry[];
   lastRecommend?: MuseRecommendResult;
   lastOutfit?: MuseRecommendResult['recommendations'][number];
 };
@@ -490,8 +595,33 @@ export async function executeAgentTool(input: {
           })
         : [];
 
+      const recentOutfits = session.recentOutfits?.length
+        ? session.recentOutfits
+        : validateRecentOutfits(session.context.recent_outfits);
+
       let replacement: Record<string, unknown> | null = null;
       let replacementSource: 'wardrobe' | 'marketplace' = 'wardrobe';
+
+      const rankSwapPool = (
+        pool: Array<{
+          item: Record<string, unknown>;
+          source: 'wardrobe' | 'marketplace';
+          order: number;
+        }>,
+      ) =>
+        [...pool].sort((a, b) => {
+          const idA = asText(a.item.id);
+          const idB = asText(b.item.id);
+          const penDiff =
+            swapCandidateRotationPenalty(idA, slot, recentOutfits) -
+            swapCandidateRotationPenalty(idB, slot, recentOutfits);
+          if (penDiff !== 0) return penDiff;
+          const daysDiff =
+            swapCandidateDaysSinceWorn(idB, recentOutfits) -
+            swapCandidateDaysSinceWorn(idA, recentOutfits);
+          if (daysDiff !== 0) return daysDiff;
+          return a.order - b.order;
+        });
 
       // Ask Muse recommend with the current piece excluded to prefer a ranked compatible piece.
       if (wardrobeCandidates.length > 0 || marketCandidates.length > 0) {
@@ -522,27 +652,49 @@ export async function executeAgentTool(input: {
             ...(enableMarket && session.marketplaceProducts?.length
               ? { marketplace_products: session.marketplaceProducts }
               : {}),
+            ...(recentOutfits.length ? { recent_outfits: recentOutfits } : {}),
           });
           const targetRole = slotToRole[slot];
+          const recChoices: Array<{
+            item: Record<string, unknown>;
+            source: 'wardrobe' | 'marketplace';
+            order: number;
+          }> = [];
+          const seen = new Set<string>();
+          let order = 0;
           for (const cand of rec.recommendations ?? []) {
             const pickedId = cand.roles?.[targetRole];
-            if (!pickedId || pickedId === excludeId) continue;
+            if (!pickedId || pickedId === excludeId || seen.has(pickedId)) {
+              continue;
+            }
             const fromCloset = wardrobeCandidates.find(
               (w) => asText(w.id) === pickedId,
             );
             if (fromCloset) {
-              replacement = fromCloset;
-              replacementSource = 'wardrobe';
-              break;
+              seen.add(pickedId);
+              recChoices.push({
+                item: fromCloset,
+                source: 'wardrobe',
+                order: order++,
+              });
+              continue;
             }
             const fromMarket = marketCandidates.find(
               (m) => asText(m.id) === pickedId,
             );
             if (fromMarket) {
-              replacement = fromMarket;
-              replacementSource = 'marketplace';
-              break;
+              seen.add(pickedId);
+              recChoices.push({
+                item: fromMarket,
+                source: 'marketplace',
+                order: order++,
+              });
             }
+          }
+          const best = rankSwapPool(recChoices)[0];
+          if (best) {
+            replacement = best.item;
+            replacementSource = best.source;
           }
         } catch {
           // Fallback to direct compatible candidate selection below.
@@ -551,10 +703,24 @@ export async function executeAgentTool(input: {
 
       if (!replacement) {
         if (wardrobeCandidates.length > 0) {
-          replacement = wardrobeCandidates[0]!;
+          const best = rankSwapPool(
+            wardrobeCandidates.map((item, order) => ({
+              item,
+              source: 'wardrobe' as const,
+              order,
+            })),
+          )[0];
+          replacement = best.item;
           replacementSource = 'wardrobe';
         } else if (marketCandidates.length > 0) {
-          replacement = marketCandidates[0]!;
+          const best = rankSwapPool(
+            marketCandidates.map((item, order) => ({
+              item,
+              source: 'marketplace' as const,
+              order,
+            })),
+          )[0];
+          replacement = best.item;
           replacementSource = 'marketplace';
         }
       }
@@ -690,6 +856,10 @@ export async function executeAgentTool(input: {
           session.context.enableMarketplace === true) &&
         Boolean(session.marketplaceProducts?.length);
 
+      const recentOutfits = session.recentOutfits?.length
+        ? session.recentOutfits
+        : validateRecentOutfits(session.context.recent_outfits);
+
       const body: Record<string, unknown> = {
         user_id: session.userId,
         wardrobe: session.wardrobe,
@@ -716,6 +886,7 @@ export async function executeAgentTool(input: {
           include_mixed: enableMarket,
           max_products: 48,
         },
+        ...(recentOutfits.length ? { recent_outfits: recentOutfits } : {}),
       };
       if (enableMarket && session.marketplaceProducts?.length) {
         body.marketplace_products = session.marketplaceProducts;

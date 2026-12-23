@@ -7,9 +7,9 @@ function byId(items) {
   return [...items].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function byPreScore(items, context, profile) {
+function byPreScore(items, context, profile, config) {
   return [...items].sort((a, b) => {
-    const diff = itemPreScore(b, context, profile) - itemPreScore(a, context, profile);
+    const diff = itemPreScore(b, context, profile, config) - itemPreScore(a, context, profile, config);
     if (diff !== 0) return diff;
     return a.id.localeCompare(b.id);
   });
@@ -52,9 +52,9 @@ export function makeOutfit(roleMap) {
   };
 }
 
-function beam(items, count, context, profile) {
+function beam(items, count, context, profile, config) {
   if (items.length <= count) return items;
-  return byPreScore(items, context, profile).slice(0, count);
+  return byPreScore(items, context, profile, config).slice(0, count);
 }
 
 function baseOutfits(groups, config, context, profile) {
@@ -64,9 +64,9 @@ function baseOutfits(groups, config, context, profile) {
   let shoes = groups.footwear;
   const separatesProduct = tops.length * bottoms.length * shoes.length;
   if (separatesProduct > config.maxCandidates) {
-    tops = beam(tops, config.slotBeam, context, profile);
-    bottoms = beam(bottoms, config.slotBeam, context, profile);
-    shoes = beam(shoes, config.slotBeam, context, profile);
+    tops = beam(tops, config.slotBeam, context, profile, config);
+    bottoms = beam(bottoms, config.slotBeam, context, profile, config);
+    shoes = beam(shoes, config.slotBeam, context, profile, config);
   }
   for (const top of tops) {
     for (const bottom of bottoms) {
@@ -81,8 +81,8 @@ function baseOutfits(groups, config, context, profile) {
   let pieceShoes = groups.footwear;
   const pieceProduct = pieces.length * pieceShoes.length;
   if (pieceProduct > config.maxCandidates) {
-    pieces = beam(pieces, config.slotBeam, context, profile);
-    pieceShoes = beam(pieceShoes, config.slotBeam, context, profile);
+    pieces = beam(pieces, config.slotBeam, context, profile, config);
+    pieceShoes = beam(pieceShoes, config.slotBeam, context, profile, config);
   }
   for (const piece of pieces) {
     for (const shoe of pieceShoes) {
@@ -93,8 +93,8 @@ function baseOutfits(groups, config, context, profile) {
   return outfits;
 }
 
-function outfitPreScore(outfit, context, profile) {
-  return outfit.items.reduce((sum, item) => sum + itemPreScore(item, context, profile), 0);
+function outfitPreScore(outfit, context, profile, config) {
+  return outfit.items.reduce((sum, item) => sum + itemPreScore(item, context, profile, config), 0);
 }
 
 function withRole(outfit, role, item) {
@@ -112,7 +112,7 @@ export function generateCandidates(items, context, profile, config) {
   const groups = groupByRole(items);
   let bases = baseOutfits(groups, config, context, profile);
   bases.sort((a, b) => {
-    const diff = outfitPreScore(b, context, profile) - outfitPreScore(a, context, profile);
+    const diff = outfitPreScore(b, context, profile, config) - outfitPreScore(a, context, profile, config);
     if (diff !== 0) return diff;
     return a.outfitId.localeCompare(b.outfitId);
   });
@@ -120,8 +120,8 @@ export function generateCandidates(items, context, profile, config) {
 
   const cool = suggestsCoolLayer(context, config);
   const outers = groups.outerwear.filter((item) => cool || tailoredOuterwear(item, context));
-  const outerPool = beam(outers, config.outerwearBeam, context, profile);
-  const accessoryPool = beam(groups.accessory, config.accessoryBeam, context, profile);
+  const outerPool = beam(outers, config.outerwearBeam, context, profile, config);
+  const accessoryPool = beam(groups.accessory, config.accessoryBeam, context, profile, config);
 
   const seen = new Set();
   const candidates = [];

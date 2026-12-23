@@ -108,4 +108,11 @@ export class MuseChatDto {
   @ArrayMaxSize(60)
   @IsString({ each: true })
   memoryFacts?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Recent outfits shown or worn in the last 14 days for daily rotation',
+  })
+  @IsOptional()
+  recent_outfits?: unknown;
 }
