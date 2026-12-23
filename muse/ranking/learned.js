@@ -29,6 +29,8 @@ export const LEARNED_FEATURE_NAMES = [
 ];
 
 const MISSING_FILL = 0.5;
+// Keep these 4 occasions so the 18-feature vector matches exported ranker-v1 weights
+// (no retraining in this task). "athletic" one-hots to all zeros.
 const OCCASIONS = ["casual", "smart-casual", "work", "formal"];
 const SEASONS = ["spring", "summer", "fall", "winter"];
 

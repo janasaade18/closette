@@ -105,7 +105,51 @@ export const NEUTRAL_COLORS = new Set([
 
 export const SEASONS = ["spring", "summer", "fall", "winter"];
 
-export const KNOWN_OCCASIONS = ["casual", "smart-casual", "work", "formal"];
+export const KNOWN_OCCASIONS = ["casual", "smart-casual", "work", "formal", "athletic"];
+
+export const STYLE_TAGS = [
+  "minimal",
+  "streetwear",
+  "polished",
+  "sporty",
+  "classic",
+  "boho",
+  "y2k",
+  "modest",
+  "elegant",
+  "vintage",
+];
+
+/**
+ * Canonical style tags.
+ * "smart-casual" is also an occasion; storing the style as "polished" ensures
+ * rank.js occasionMatch (item.styleTags.includes(context.occasion)) never
+ * treats a style tag as a perfect occasion match.
+ */
+export const STYLE_CANONICAL = {
+  minimal: "minimal",
+  minimalist: "minimal",
+  streetwear: "streetwear",
+  street: "streetwear",
+  "smart casual": "polished",
+  "smart-casual": "polished",
+  smart_casual: "polished",
+  polished: "polished",
+  sporty: "sporty",
+  classic: "classic",
+  boho: "boho",
+  bohemian: "boho",
+  y2k: "y2k",
+  modest: "modest",
+  elegant: "elegant",
+  vintage: "vintage",
+};
+
+export function normStyle(value) {
+  const token = normToken(value);
+  if (!token) return null;
+  return STYLE_CANONICAL[token] ?? null;
+}
 
 export const FEEDBACK_ACTIONS = ["like", "save", "dislike", "dismiss", "worn", "purchase"];
 export const FEEDBACK_SOURCES = ["wardrobe", "marketplace"];

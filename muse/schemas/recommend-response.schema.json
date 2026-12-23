@@ -10,6 +10,9 @@
     "status": { "enum": ["ok", "empty_wardrobe", "insufficient_candidates", "error"] },
     "score_semantics": { "const": "weighted_average_of_active_features_not_a_probability" },
     "recommendation_id": { "type": "string" },
+    "occasion_requested": { "type": ["string", "null"] },
+    "occasion_used": { "type": ["string", "null"] },
+    "occasion_fallback": { "type": "boolean" },
     "recommendations": {
       "type": "array",
       "items": {
