@@ -1,5 +1,6 @@
--- Run after 20261223_protect_orders.sql. Creates its own people, brand and
--- products, checks who can do what to an order, then rolls everything back.
+-- Run after 20261225_payments.sql. Checks who can do what to an order from
+-- before payments, then rolls everything back. payments_checks.sql covers paid
+-- orders.
 
 begin;
 
@@ -55,43 +56,37 @@ begin
   insert into public.brands (name, owner_user_id) values ('Order check rival', rival);
   insert into public.brand_products (brand_id, name, price) values (shop, 'Check shirt', 50) returning id into item;
 
-  -- With 20261224_product_photo_check.sql, only approved products can be ordered.
-  if exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'brand_products' and column_name = 'photo_status'
-  ) then
-    execute format('update public.brand_products set photo_status = ''approved'' where id = %L', item);
-  end if;
+  -- Only approved products can be ordered.
+  update public.brand_products set photo_status = 'approved' where id = item;
 
-  -- The shopper orders exactly as the app does.
-  perform order_check.act_as(shopper);
+  -- Orders from before payments: placed, not paid in the app.
   insert into public.product_orders
-    (product_id, quantity, unit_price, total_amount, customer_name, customer_phone, customer_location, customer_email, notes)
-  values (item, 2, 0, 0, 'Sam', '70123456', 'Beirut', 'sam@example.com', null)
+    (user_id, product_id, quantity, unit_price, total_amount, customer_name, customer_phone, customer_location, customer_email, payment_status)
+  values (shopper, item, 2, 0, 0, 'Sam', '70123456', 'Beirut', 'sam@example.com', 'before_payments')
   returning id into o;
+  insert into public.product_orders
+    (user_id, product_id, unit_price, total_amount, customer_name, customer_phone, customer_location, payment_status)
+  values (shopper, item, 0, 0, 'Sam', '70123456', 'Beirut', 'before_payments') returning id into o2;
+  insert into public.product_orders
+    (user_id, product_id, unit_price, total_amount, customer_name, customer_phone, customer_location, payment_status)
+  values (shopper, item, 0, 0, 'Sam', '70123456', 'Beirut', 'before_payments') returning id into o3;
+
+  perform order_check.act_as(shopper);
   select * into r from public.product_orders where id = o;
   if r.total_amount <> 100 or r.unit_price <> 50 or r.status <> 'pending' or r.user_id <> shopper
      or r.brand_id <> shop or r.product_name <> 'Check shirt' or r.brand_name <> 'Order check' then
     raise exception 'new order is wrong: %', r;
   end if;
-
-  perform order_check.must_fail('shopper sets the first status', format(
-    $q$insert into public.product_orders (product_id, unit_price, total_amount, customer_name, customer_phone, customer_location, status)
-       values (%L, 0, 0, 'Sam', '70123456', 'Beirut', 'delivered')$q$, item));
-  perform order_check.must_fail('shopper orders as someone else', format(
-    $q$insert into public.product_orders (product_id, unit_price, total_amount, customer_name, customer_phone, customer_location, user_id)
-       values (%L, 0, 0, 'Sam', '70123456', 'Beirut', %L)$q$, item, other));
+  perform order_check.must_fail('shopper creates an order', format(
+    $q$insert into public.product_orders (product_id, unit_price, total_amount, customer_name, customer_phone, customer_location)
+       values (%L, 0, 0, 'Sam', '70123456', 'Beirut')$q$, item));
   perform order_check.must_fail('shopper edits the total', format('update public.product_orders set total_amount = 1 where id = %L', o));
   perform order_check.must_fail('shopper deletes an order', format('delete from public.product_orders where id = %L', o));
   update public.product_orders set status = 'delivered' where id = o;
   get diagnostics n = row_count;
   if n <> 0 then raise exception 'shopper changed a status'; end if;
 
-  insert into public.product_orders (product_id, unit_price, total_amount, customer_name, customer_phone, customer_location)
-  values (item, 0, 0, 'Sam', '70123456', 'Beirut') returning id into o2;
   perform public.cancel_my_order(o2);
-  insert into public.product_orders (product_id, unit_price, total_amount, customer_name, customer_phone, customer_location)
-  values (item, 0, 0, 'Sam', '70123456', 'Beirut') returning id into o3;
 
   perform order_check.act_as(other);
   select count(*) into n from public.product_orders where id = o;
