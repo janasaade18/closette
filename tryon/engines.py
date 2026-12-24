@@ -101,6 +101,36 @@ class MockEngine:
         return {"engine": self.name, "version": self.version, "device": "cpu"}
 
 
+# CatVTON's safety checker is a false positive on some normal looks (bare
+# arms, tight knits, skin tones). A different seed usually gives a different
+# image, so retry a few seeds before telling the user to change the photo.
+SAFETY_ATTEMPTS = max(1, int(os.environ.get("TRYON_SAFETY_ATTEMPTS", "3")))
+
+
+class SafetyBlocked(RuntimeError):
+    """Every attempt was flagged by the safety filter."""
+
+
+def generate_unblocked(
+    generate,
+    seed: int,
+    is_blocked,
+    attempts: int = SAFETY_ATTEMPTS,
+) -> Image.Image:
+    """Return the first result the safety filter lets through.
+
+    `generate(seed)` runs one generation, and `is_blocked(image)` says whether
+    the filter replaced it. Raises SafetyBlocked when every seed is blocked.
+    """
+    for attempt in range(attempts):
+        result = generate(seed + attempt)
+        if not is_blocked(result):
+            return result
+    raise SafetyBlocked(
+        "the safety filter blocked this result, try another photo or piece"
+    )
+
+
 def is_same_picture(result: Image.Image, path: str) -> bool:
     """Spot the placeholder CatVTON's safety filter returns instead of a look.
 
@@ -130,6 +160,7 @@ class CatVTONEngine:
         )
         self.attn_model = os.environ.get("CATVTON_ATTN_MODEL", "zhengchong/CatVTON")
         self.precision = os.environ.get("CATVTON_PRECISION", "bf16")
+        self.mask_device = os.environ.get("CATVTON_MASK_DEVICE", "cuda").strip().lower() or "cuda"
         self.version = os.environ.get("TRYON_MODEL_VERSION", "catvton-mix-1")
         self._lock = threading.Lock()
         self._pipeline = None
@@ -176,7 +207,7 @@ class CatVTONEngine:
         self._masker = AutoMasker(
             densepose_ckpt=os.path.join(repo_path, "DensePose"),
             schp_ckpt=os.path.join(repo_path, "SCHP"),
-            device="cuda",
+            device=self.mask_device,
         )
         self._torch = torch
 
@@ -197,21 +228,20 @@ class CatVTONEngine:
             torch = self._torch
             mask = self._masker(person, cloth_type)["mask"]
             mask = self._mask_processor.blur(mask, blur_factor=9)
-            generator = torch.Generator(device="cuda").manual_seed(options.seed)
-            result = self._pipeline(
-                image=person,
-                condition_image=garment,
-                mask=mask,
-                num_inference_steps=options.steps,
-                guidance_scale=options.guidance,
-                generator=generator,
-            )[0]
-            result = result.convert("RGB")
-            if self._is_blocked(result):
-                raise RuntimeError(
-                    "the safety filter blocked this result, try another photo or piece"
-                )
-            return result
+
+            def generate(seed: int) -> Image.Image:
+                generator = torch.Generator(device="cuda").manual_seed(seed)
+                image = self._pipeline(
+                    image=person,
+                    condition_image=garment,
+                    mask=mask,
+                    num_inference_steps=options.steps,
+                    guidance_scale=options.guidance,
+                    generator=generator,
+                )[0]
+                return image.convert("RGB")
+
+            return generate_unblocked(generate, options.seed, self._is_blocked)
 
     def _is_blocked(self, result: Image.Image) -> bool:
         path = os.path.join(self.repo, "resource", "img", "NSFW.jpg")
