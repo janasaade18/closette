@@ -1,16 +1,17 @@
 # Payments
 
-Customers pay in the app with Stripe Checkout. Closette keeps a commission (10% unless an admin changes it) and brands are paid the rest. It only runs with Stripe **test** keys: a live key stops every payment function.
+Customers pay on the checkout screen of the app: Stripe's card form slides up over it, and card details go straight to Stripe. Closette keeps a commission (10% unless an admin changes it) and brands are paid the rest. It only runs with Stripe **test** keys: a live key stops every payment function.
 
 ## Set it up
 
 1. **Stripe.** Create an account, open a sandbox, and turn on Connect in it. Stripe only allows this kind of payment split for accounts in [certain countries](https://docs.stripe.com/connect/separate-charges-and-transfers). If yours isn't one, don't enter a false address: ask someone with an account in a supported country to invite you to a sandbox.
-2. **Portal.** Host it (`docs/portal.md` in the app repo). Stripe sends people back to it. While testing you can use your laptop's address instead, such as `http://10.0.0.22:8081`, with `npm run portal` running.
+2. **Portal.** Host it (`docs/portal.md` in the app repo). Stripe sends brands back to it after they link their account. While testing you can use your laptop's address instead, such as `http://10.0.0.22:8081`, with `npm run portal` running.
 3. **Database.** Run `supabase/migrations/20261225_payments.sql` in the SQL editor, after every earlier file. From then on orders can only be placed through the new checkout, so finish the next steps right after it.
-4. **Secrets.** The cron secret is any random text of 16 characters or more.
+4. **Secrets.** Both Stripe keys are on the sandbox's API keys page and must be from the same sandbox. The app gets the publishable key from `create-checkout`, so it isn't stored in the app. The cron secret is any random text of 16 characters or more.
 
    ```
    supabase secrets set STRIPE_SECRET_KEY=sk_test_...
+   supabase secrets set STRIPE_PUBLISHABLE_KEY=pk_test_...
    supabase secrets set PORTAL_URL=https://your-portal.vercel.app
    supabase secrets set PAYOUTS_CRON_SECRET=...
    ```
@@ -26,7 +27,7 @@ Customers pay in the app with Stripe Checkout. Closette keeps a commission (10% 
    supabase functions deploy stripe-webhook --no-verify-jwt
    supabase functions deploy run-payouts --no-verify-jwt
    ```
-6. **Webhook.** In Stripe, add `https://<project-ref>.supabase.co/functions/v1/stripe-webhook` for events on your own account: `checkout.session.completed`, `checkout.session.expired`, `refund.updated`, `refund.failed`, `transfer.created`, `transfer.reversed`. Then save its signing secret:
+6. **Webhook.** In Stripe, add `https://<project-ref>.supabase.co/functions/v1/stripe-webhook` for events on your own account: `payment_intent.succeeded`, `refund.updated`, `refund.failed`, `transfer.created`, `transfer.reversed`. Then save its signing secret:
 
    ```
    supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_...
@@ -49,7 +50,7 @@ sales − refunds = commission + pending + on hold + ready to pay + paid out
 ## How it stays correct
 
 - The database sets prices, brand and commission. The app only sends products, sizes and quantities, plus the total it showed. If that total is out of date, nothing is charged.
-- Only the webhook marks an order as paid. Each Stripe event is saved with the work it causes, so a repeat does nothing and a failure is sent again.
+- An order is marked as paid only after our server reads the payment from Stripe and it has succeeded. The app asks for that when the card form closes, the webhook does it if the app was closed, and the hourly run does it if both were missed. Whichever comes first counts, the others change nothing. Each Stripe event is saved with the work it causes, so a repeat does nothing and a failure is sent again.
 - Every payment, refund and transfer has an idempotency key. If an answer is lost, the hourly run looks in Stripe before trying again.
 - A returned order takes the brand's share back from Stripe. If the brand's balance is too low, the next payout is smaller.
 - Commission rates and Stripe account IDs are in `brand_finance`, not `brands`, because every signed-in person can read `brands`.
@@ -63,9 +64,9 @@ Then test with Stripe. Use any future expiry date and any 3-digit code. Set the 
 | # | Do this | Card | Expected |
 |---|---|---|---|
 | 1 | Buy one $50 item | 4000 0000 0000 0077 | Paid. Brand pending $45 |
-| 2 | Declined payment | 4000 0000 0000 0002 | Error shown, cart kept, nothing in the portals |
+| 2 | Declined payment | 4000 0000 0000 0002 | Error shown in the card form, cart kept, nothing in the portals |
 | 3 | Bank check required | 4000 0000 0000 3220 | Paid only after confirming |
-| 4 | Close the payment page | None | Not paid, no portal alert, "Try again" works |
+| 4 | Close the card form | None | Not paid, no portal alert, "Place order" works again |
 | 5 | Buy from two brands | …0077 | One payment, each brand sees only its order |
 | 6 | Resend the webhook from Stripe | None | Nothing changes |
 | 7 | Link a brand's Stripe account | None | Status is Ready |

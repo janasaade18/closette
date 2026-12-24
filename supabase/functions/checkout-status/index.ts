@@ -1,14 +1,15 @@
+import { savePayment } from '../_shared/payments.ts';
 import { json, optionsResponse, requireUser } from '../_shared/requireAdmin.ts';
-import { stripe } from '../_shared/stripe.ts';
 
 /**
- * What happened to a payment, for the app to show once the page is closed.
- * It only reads: the webhook is the one that marks an order as paid.
+ * What happened to a payment. The app asks once Stripe's sheet is closed.
+ * If Stripe says it's paid, the orders are marked as paid here, so nobody
+ * waits for the webhook. The webhook does the same if the app was closed.
  *
- * paid        the webhook has confirmed it
- * confirming  Stripe has the money, the webhook is on its way
- * open        not paid, the page still works
- * closed      expired or failed
+ * paid        the orders are placed
+ * confirming  the bank is still working on it
+ * open        not paid, it can still be paid
+ * closed      cancelled or failed
  */
 Deno.serve(async (req) => {
   const options = optionsResponse(req);
@@ -32,10 +33,20 @@ Deno.serve(async (req) => {
   }
   if (data.status !== 'unpaid' || !data.stripe_session_id) return json({ status: 'closed' });
 
+  // A payment page from before payments moved into the app: paying again replaces it.
+  if (!data.stripe_session_id.startsWith('pi_')) return json({ status: 'open' });
+
   try {
-    const session = await stripe.get<{ status: string }>(`/v1/checkout/sessions/${data.stripe_session_id}`);
-    if (session.status === 'complete') return json({ status: 'confirming' });
-    return json({ status: session.status === 'open' ? 'open' : 'closed' });
+    const payment = await savePayment(gate.service, null, data.stripe_session_id);
+    if (payment.status === 'succeeded') {
+      return json({
+        status: 'paid',
+        receiptUrl: payment.latest_charge?.receipt_url ?? null,
+        totalCents: Number(data.total_cents),
+      });
+    }
+    if (payment.status === 'processing') return json({ status: 'confirming' });
+    return json({ status: payment.status === 'canceled' ? 'closed' : 'open' });
   } catch (failure) {
     console.warn('checkout-status', failure);
     return json({ status: 'confirming' });

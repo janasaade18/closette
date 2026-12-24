@@ -1,15 +1,12 @@
 // Deploy with --no-verify-jwt: Stripe proves who it is with a signature instead.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-import { call, saveRefund } from '../_shared/payments.ts';
-import { signatureIsValid, stripe, stripeKey } from '../_shared/stripe.ts';
+import { call, savePayment, saveRefund } from '../_shared/payments.ts';
+import { signatureIsValid, stripeKey } from '../_shared/stripe.ts';
 
 type StripeObject = {
   id: string;
   status?: string;
-  payment_status?: string;
-  payment_intent?: string | null;
-  amount_total?: number;
   amount_reversed?: number;
   failure_reason?: string | null;
   metadata?: Record<string, string> | null;
@@ -37,27 +34,8 @@ Deno.serve(async (req) => {
     const meta = object.metadata ?? {};
 
     switch (event.type) {
-      case 'checkout.session.completed': {
-        if (!meta.checkout_id || object.payment_status !== 'paid' || !object.payment_intent) break;
-        const payment = await stripe.get<{ latest_charge: { id: string; receipt_url: string | null } | null }>(
-          `/v1/payment_intents/${object.payment_intent}?expand[]=latest_charge`,
-        );
-        if (!payment.latest_charge) throw new Error('The payment has no charge yet');
-        await call(db, 'mark_checkout_paid', {
-          p_event_id: event.id,
-          p_checkout_id: meta.checkout_id,
-          p_session_id: object.id,
-          p_payment_intent: object.payment_intent,
-          p_charge: payment.latest_charge.id,
-          p_receipt_url: payment.latest_charge.receipt_url,
-          p_amount_cents: object.amount_total,
-        });
-        break;
-      }
-      case 'checkout.session.expired':
-        if (meta.checkout_id) {
-          await call(db, 'close_checkout', { p_checkout_id: meta.checkout_id, p_status: 'expired' });
-        }
+      case 'payment_intent.succeeded':
+        if (meta.checkout_id) await savePayment(db, event.id, object.id);
         break;
       case 'refund.updated':
       case 'refund.failed':

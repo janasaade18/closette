@@ -30,7 +30,15 @@ export function stripeKey(): string {
   return key;
 }
 
-/** The hosted portal. Stripe sends people back to it. */
+/** The public half of the key. The app needs it to open Stripe's payment sheet. */
+export function publishableKey(): string {
+  const key = Deno.env.get('STRIPE_PUBLISHABLE_KEY') ?? '';
+  if (!key) throw new Error('Payments are not set up yet: STRIPE_PUBLISHABLE_KEY is missing.');
+  if (!key.startsWith('pk_test_')) throw new Error('Payments only run with a Stripe test key.');
+  return key;
+}
+
+/** The hosted portal. Stripe sends brands back to it. */
 export function portalUrl(): string {
   const url = (Deno.env.get('PORTAL_URL') ?? '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\/\S+$/.test(url)) {
