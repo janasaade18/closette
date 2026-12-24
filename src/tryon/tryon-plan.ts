@@ -25,7 +25,12 @@ export type ResolvedPiece = {
 };
 
 /** Layers go on bottom first, then top or dress, then the outer layer. */
-export const SLOT_ORDER: readonly TryOnSlot[] = ['bottom', 'top', 'dress', 'outer'];
+export const SLOT_ORDER: readonly TryOnSlot[] = [
+  'bottom',
+  'top',
+  'dress',
+  'outer',
+];
 
 export const CLOTH_TYPE_BY_SLOT: Record<TryOnSlot, ClothType> = {
   top: 'upper',
@@ -126,10 +131,27 @@ export function outfitProblem(slots: readonly TryOnSlot[]): string | null {
   return null;
 }
 
-export function orderForTryOn<T extends { slot: TryOnSlot }>(pieces: readonly T[]): T[] {
+export function orderForTryOn<T extends { slot: TryOnSlot }>(
+  pieces: readonly T[],
+): T[] {
   return [...pieces].sort(
     (a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot),
   );
+}
+
+/**
+ * Model-independent signature of a full look, used to reuse an already-made
+ * look from either worker even when both workers are offline.
+ */
+export function outfitSignature(
+  personPhotoPath: string,
+  ordered: readonly ResolvedPiece[],
+): string {
+  const applied = ordered.map(
+    (piece) =>
+      `${piece.source}:${piece.id}:${piece.imagePath}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
+  );
+  return JSON.stringify({ person: personPhotoPath, applied });
 }
 
 /**
@@ -150,7 +172,9 @@ export function stepCacheKeys(
           `${piece.source}:${piece.id}:${piece.imagePath}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
       );
     return createHash('sha256')
-      .update(JSON.stringify({ v: modelVersion, person: personPhotoPath, applied }))
+      .update(
+        JSON.stringify({ v: modelVersion, person: personPhotoPath, applied }),
+      )
       .digest('hex');
   });
 }

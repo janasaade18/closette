@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { AdminGuard } from '../brands/admin.guard';
 import { SupabaseService } from '../supabase/supabase.service';
-import { TryOnWorkerClient, type WorkerHealth } from './tryon-worker.client';
+import {
+  TryOnWorkerClient,
+  isWorkerReady,
+  type WorkerHealth,
+  type WorkerRole,
+} from './tryon-worker.client';
 
 type JobRow = {
   id: string;
@@ -14,12 +19,29 @@ type JobRow = {
   total_steps: number;
   error: string | null;
   engine: string | null;
+  worker: WorkerRole | null;
   created_at: string;
   finished_at: string | null;
 };
 
+export type AdminTryOnLookItem = {
+  id: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  createdAt: string;
+  finishedAt: string | null;
+  worker: WorkerRole | null;
+  engine: string | null;
+  totalSteps: number;
+  error: string | null;
+};
+
 export type AdminTryOnStatusResponse = {
+  /** Active worker summary (online if either main or backup is ready). */
   server: WorkerHealth;
+  workers: {
+    main: WorkerHealth;
+    backup: WorkerHealth;
+  };
   today: {
     queued: number;
     running: number;
@@ -27,11 +49,13 @@ export type AdminTryOnStatusResponse = {
     failed: number;
   };
   avgSecondsPerPiece: number | null;
+  recentLooks: AdminTryOnLookItem[];
   recentFailures: Array<{
     id: string;
     createdAt: string;
     finishedAt: string | null;
     error: string | null;
+    worker: WorkerRole | null;
     engine: string | null;
     totalSteps: number;
   }>;
@@ -52,24 +76,35 @@ export class AdminTryOnController {
     const todayStart = new Date();
     todayStart.setUTCHours(0, 0, 0, 0);
 
-    const [server, todayResult, failuresResult] = await Promise.all([
-      this.worker.health(),
-      client
-        .from('tryon_jobs')
-        .select('id, status, total_steps, created_at, finished_at')
-        .gte('created_at', todayStart.toISOString()),
-      client
-        .from('tryon_jobs')
-        .select(
-          'id, status, total_steps, error, engine, created_at, finished_at',
-        )
-        .eq('status', 'failed')
-        .order('created_at', { ascending: false })
-        .limit(10),
-    ]);
+    const [workers, todayResult, recentResult, failuresResult] =
+      await Promise.all([
+        this.worker.healthAll(),
+        client
+          .from('tryon_jobs')
+          .select('id, status, total_steps, created_at, finished_at')
+          .gte('created_at', todayStart.toISOString()),
+        client
+          .from('tryon_jobs')
+          .select(
+            'id, status, total_steps, error, engine, worker, created_at, finished_at',
+          )
+          .order('created_at', { ascending: false })
+          .limit(20),
+        client
+          .from('tryon_jobs')
+          .select(
+            'id, status, total_steps, error, engine, worker, created_at, finished_at',
+          )
+          .eq('status', 'failed')
+          .order('created_at', { ascending: false })
+          .limit(10),
+      ]);
 
     if (todayResult.error) {
       throw new InternalServerErrorException(todayResult.error.message);
+    }
+    if (recentResult.error) {
+      throw new InternalServerErrorException(recentResult.error.message);
     }
     if (failuresResult.error) {
       throw new InternalServerErrorException(failuresResult.error.message);
@@ -106,21 +141,41 @@ export class AdminTryOnController {
         ? Math.round((totalDurationSec / totalPieces) * 10) / 10
         : null;
 
+    const recentLooks = ((recentResult.data ?? []) as JobRow[]).map((row) => ({
+      id: row.id,
+      status: row.status,
+      createdAt: row.created_at,
+      finishedAt: row.finished_at,
+      worker: row.worker ?? null,
+      engine: row.engine,
+      totalSteps: row.total_steps,
+      error: row.error,
+    }));
+
     const recentFailures = ((failuresResult.data ?? []) as JobRow[]).map(
       (row) => ({
         id: row.id,
         createdAt: row.created_at,
         finishedAt: row.finished_at,
         error: row.error,
+        worker: row.worker ?? null,
         engine: row.engine,
         totalSteps: row.total_steps,
       }),
     );
 
+    const server = isWorkerReady(workers.main)
+      ? workers.main
+      : isWorkerReady(workers.backup)
+        ? workers.backup
+        : workers.main;
+
     return {
       server,
+      workers,
       today,
       avgSecondsPerPiece,
+      recentLooks,
       recentFailures,
       checkedAt: new Date().toISOString(),
     };
