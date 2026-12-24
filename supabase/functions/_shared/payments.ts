@@ -184,3 +184,57 @@ export async function sendTransfers(db: SupabaseClient, brandId: string | null) 
   }
   return result;
 }
+
+export type PaymentIntent = {
+  id: string;
+  status: string;
+  client_secret: string;
+  amount_received: number;
+  latest_charge: { id: string; receipt_url: string | null } | null;
+  metadata: Record<string, string> | null;
+};
+
+export const readPayment = (id: string) =>
+  stripe.get<PaymentIntent>(`/v1/payment_intents/${id}?expand[]=latest_charge`);
+
+/**
+ * Marks a cart's orders as paid, but only when Stripe itself says the payment
+ * succeeded. The webhook and the app's check can both call it: the second one
+ * changes nothing.
+ */
+export async function savePayment(db: SupabaseClient, eventId: string | null, id: string): Promise<PaymentIntent> {
+  const payment = await readPayment(id);
+  const checkoutId = payment.metadata?.checkout_id;
+  if (payment.status !== 'succeeded' || !checkoutId) return payment;
+  if (!payment.latest_charge) throw new Error('The payment has no charge yet');
+  await call(db, 'mark_checkout_paid', {
+    p_event_id: eventId,
+    p_checkout_id: checkoutId,
+    p_session_id: payment.id,
+    p_payment_intent: payment.id,
+    p_charge: payment.latest_charge.id,
+    p_receipt_url: payment.latest_charge.receipt_url,
+    p_amount_cents: payment.amount_received,
+  });
+  return payment;
+}
+
+/**
+ * Makes sure an unpaid payment can't be paid any more. False when it's too
+ * late because the customer has paid. Ids starting with cs_ are the payment
+ * pages used before payments moved into the app.
+ */
+export async function stopPayment(id: string | null): Promise<boolean> {
+  if (!id) return true;
+  const page = id.startsWith('cs_');
+  const path = page ? `/v1/checkout/sessions/${id}` : `/v1/payment_intents/${id}`;
+  try {
+    await stripe.post(`${path}/${page ? 'expire' : 'cancel'}`, {}, `stop-${id}`);
+    return true;
+  } catch (error) {
+    const { status } = await stripe.get<{ status: string }>(path);
+    if (status === 'expired' || status === 'canceled') return true;
+    if (status === 'complete' || status === 'succeeded' || status === 'processing') return false;
+    throw error;
+  }
+}

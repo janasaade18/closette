@@ -1,9 +1,9 @@
 // Deploy with --no-verify-jwt: the hourly job has no login, it sends PAYOUTS_CRON_SECRET.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-import { call, refundOrder, sendTransfers } from '../_shared/payments.ts';
+import { call, refundOrder, savePayment, sendTransfers, stopPayment } from '../_shared/payments.ts';
 import { json, optionsResponse, requireAdmin } from '../_shared/requireAdmin.ts';
-import { sameText, stripe, stripeKey } from '../_shared/stripe.ts';
+import { sameText, stripeKey } from '../_shared/stripe.ts';
 
 type Unfinished = {
   refunds: string[];
@@ -42,12 +42,11 @@ Deno.serve(async (req) => {
       }
       for (const checkout of left.checkouts) {
         try {
-          const session = checkout.session_id
-            ? await stripe.get<{ status: string }>(`/v1/checkout/sessions/${checkout.session_id}`)
-            : null;
-          // A completed one is left for the webhook, which Stripe keeps resending.
-          if (session?.status !== 'complete') {
+          if (await stopPayment(checkout.session_id)) {
             await call(db, 'close_checkout', { p_checkout_id: checkout.checkout_id, p_status: 'expired' });
+          } else if (checkout.session_id?.startsWith('pi_')) {
+            // Paid, but neither the app nor the webhook told us.
+            await savePayment(db, null, checkout.session_id);
           }
         } catch (error) {
           console.warn(`checkout ${checkout.checkout_id}`, error);
