@@ -77,7 +77,7 @@ Deno.serve(async (req) => {
         '/v1/checkout/sessions',
         {
           mode: 'payment',
-          payment_method_types: ['card'],
+          allowed_payment_method_types: ['card'],
           customer_email: email,
           client_reference_id: started.checkout_id,
           expires_at: started.expires_at,

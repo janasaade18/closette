@@ -90,7 +90,6 @@ Deno.serve(async (req) => {
         use_case: {
           type: 'account_onboarding',
           account_onboarding: {
-            configurations: ['recipient'],
             return_url: `${portal}/brand/finance?stripe=back`,
             // Used when the link is old or was already opened.
             refresh_url: `${portal}/brand/finance?stripe=expired`,
