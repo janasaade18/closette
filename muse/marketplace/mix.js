@@ -4,6 +4,7 @@
  * (or completes looks when the closet cannot), never replaces owned pieces.
  */
 import { generateCandidates, makeOutfit } from "../candidate_generation/generate.js";
+import { ACCESSORY_ROLES } from "../schemas/constants.js";
 
 const FORMALITY_RANK = {
   athletic: 0,
@@ -98,10 +99,13 @@ export function generateMixedCandidates(wardrobeItems, marketplaceProducts, cont
     mixed.push(cloneOutfitMeta(outfit, ids));
   };
 
-  // Closet can complete looks → only optional gap-fill (missing outerwear / accessory / etc.).
+  // Closet can complete looks → only optional gap-fill (missing outerwear / bag / jewelry / etc.).
   if (wardrobeOnly.length) {
     const bases = wardrobeOnly.slice(0, Math.min(40, wardrobeOnly.length));
+    // Accessories join the outfit later, so an owned bag is not in `bases` yet.
+    const owned = new Set(wardrobeItems.map((item) => item.role).filter((role) => ACCESSORY_ROLES.includes(role)));
     for (const product of marketplaceProducts) {
+      if (owned.has(product.role)) continue;
       for (const base of bases) {
         if (mixed.length >= maxMixed) break;
         push(fillMissingRole(base, product));
@@ -145,17 +149,6 @@ export function summarizeMarketplaceUsage(outfits) {
   return { mixed_outfits: mixedCount, product_ids: [...used].sort() };
 }
 
-function jewelryPublicFields(item) {
-  return {
-    jewelry_kind: item.jewelryKind ?? null,
-    necklace_length_mm: item.necklaceLengthMm ?? null,
-    necklace_width_mm: item.necklaceWidthMm ?? null,
-    pendant_diameter_mm: item.pendantDiameterMm ?? null,
-    try_on_asset_url: item.tryOnAssetUrl ?? null,
-    try_on_enabled: item.tryOnEnabled === true,
-  };
-}
-
 export function publicMarketplaceItems(outfit) {
   return (outfit.items ?? [])
     .filter((item) => item.source === "marketplace")
@@ -171,7 +164,6 @@ export function publicMarketplaceItems(outfit) {
       sizes: item.sizes ?? [],
       colors: item.colors,
       image_url: item.imageUrl ?? null,
-      ...jewelryPublicFields(item),
     }));
 }
 
@@ -197,7 +189,6 @@ export function publicBuySuggestions(retrieved, selectedOutfits, limit = 6) {
       sizes: product.sizes ?? [],
       colors: product.colors,
       image_url: product.imageUrl ?? null,
-      ...jewelryPublicFields(product),
       reason: "Pairs with looks from your closet",
       score: row.score,
     });

@@ -2,7 +2,7 @@
  * Structured complement retrieval over a marketplace catalog.
  * Not RAG and not an LLM: deterministic slot/color/formality/price scoring.
  */
-import { COLOR_FAMILIES, NEUTRAL_COLORS } from "../schemas/constants.js";
+import { ACCESSORY_ROLES, COLOR_FAMILIES, NEUTRAL_COLORS } from "../schemas/constants.js";
 import { formalityAffinity } from "../ranking/affinity.js";
 import { itemColorPreference, itemStyleMatch } from "../ranking/rank.js";
 import { clamp01, round4 } from "../util.js";
@@ -42,7 +42,7 @@ function priceFit(price, budgetMax) {
 
 function slotNeed(product, roleCounts) {
   if (!product.role) return 0.35;
-  if (product.role === "outerwear" || product.role === "accessory") {
+  if (product.role === "outerwear" || ACCESSORY_ROLES.includes(product.role)) {
     return roleCounts[product.role] ? 0.55 : 0.95;
   }
   // Completing or refreshing a core slot.

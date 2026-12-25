@@ -1,8 +1,9 @@
 import { defaultConfig } from "./config.js";
 import { normalizeGarment } from "./schemas/garment.js";
 import { validateRecommendRequest } from "./schemas/validate.js";
-import { API_VERSION, MODEL_VERSION, normStyle, normToken } from "./schemas/constants.js";
+import { ACCESSORY_ROLES, API_VERSION, MODEL_VERSION, normStyle, normToken } from "./schemas/constants.js";
 import { partitionItems, outfitViolations } from "./compatibility_rules/rules.js";
+import { addAccessories } from "./candidate_generation/accessories.js";
 import { generateCandidates } from "./candidate_generation/generate.js";
 import { occasionFallbackOrder } from "./ranking/affinity.js";
 import { rankOutfits, selectDiverse } from "./ranking/rank.js";
@@ -81,6 +82,7 @@ function snapshot(outfit) {
   return {
     outfit_id: outfit.outfitId,
     garment_ids: [...outfit.itemIds],
+    accessory_ids: ACCESSORY_ROLES.map((role) => outfit.roles[role]).filter(Boolean),
     score: outfit.score,
     features: outfit.features,
     reasons: [...outfit.reasons],
@@ -398,7 +400,8 @@ export function recommend(request, deps = {}) {
       if (wardrobe.length) return [...preferLayer(wardrobe), ...preferLayer(mixed)];
       return preferLayer(ranked);
     })();
-    const selected = selectDiverse(rankedForSelect, value.limit, config);
+    const chosen = selectDiverse(rankedForSelect, value.limit, config);
+    const selected = addAccessories(chosen, eligible, effectiveContext, profile, config);
     return {
       eligible,
       excluded,
@@ -408,6 +411,7 @@ export function recommend(request, deps = {}) {
       productsConsidered,
       catalogMissing,
       ranked,
+      chosen,
       selected,
     };
   };
@@ -440,6 +444,7 @@ export function recommend(request, deps = {}) {
     productsConsidered,
     catalogMissing,
     ranked,
+    chosen,
     selected,
   } = attempt;
 
@@ -558,7 +563,7 @@ export function recommend(request, deps = {}) {
   };
 
   if (deps.store && selected.length) {
-    const shown = new Set(shownIds);
+    const shown = new Set(chosen.map((outfit) => outfit.outfitId));
     deps.store.saveRecommendation({
       recommendation_id: recommendationId,
       user_id: value.userId,

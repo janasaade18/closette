@@ -64,6 +64,7 @@ Routes (bearer access token of any signed-in user):
 
 - `GET /tryon/photo`, `POST /tryon/photo` (multipart `file`), `DELETE /tryon/photo`
 - `POST /tryon/jobs` with `{ "pieces": [{ "source": "closet" | "shop", "id": "<uuid>" }] }`
+  - Optional `extras`, same shape: up to four shoes, bags or accessories shown next to the picture, not put on the person. Needs `supabase/migrations/20261228_accessories.sql`.
 - `GET /tryon/jobs/:jobId` for progress and the result URL
 - `GET /tryon/jobs` for the gallery of finished looks
 

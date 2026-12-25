@@ -16,7 +16,7 @@
     "classifier": "fashion-clip",
     "classifier_id": "patrickjohncyh/fashion-clip",
     "segmenter": "segformer-b2-clothes",
-    "taxonomy_version": 2,
+    "taxonomy_version": 3,
     "embedding_dim": null
   }
 }
