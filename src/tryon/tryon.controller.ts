@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
@@ -34,7 +36,9 @@ export class TryOnController {
   constructor(private readonly tryOn: TryOnService) {}
 
   @Get('photo')
-  @ApiOperation({ summary: 'Whether the user has a full-body photo, with a signed URL to it' })
+  @ApiOperation({
+    summary: 'Whether the user has a full-body photo, with a signed URL to it',
+  })
   getPhoto(@Req() request: UserRequest) {
     return this.tryOn.getPhoto(request.userId);
   }
@@ -42,14 +46,18 @@ export class TryOnController {
   @Post('photo')
   @ApiOperation({
     summary: 'Upload or replace the full-body photo used by See it on me',
-    description: 'Stored in the private tryon-photos bucket. JPEG, PNG or WebP, up to 12 MB.',
+    description:
+      'Stored in the private tryon-photos bucket. JPEG, PNG or WebP, up to 12 MB.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
       type: 'object',
       required: ['file'],
-      properties: { file: { type: 'string', format: 'binary' } },
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        useAnyway: { type: 'boolean' },
+      },
     },
   })
   @UseInterceptors(
@@ -58,8 +66,14 @@ export class TryOnController {
       limits: { fileSize: 12 * 1024 * 1024 },
     }),
   )
-  setPhoto(@Req() request: UserRequest, @UploadedFile() file: Express.Multer.File) {
-    return this.tryOn.setPhoto(request.userId, file);
+  setPhoto(
+    @Req() request: UserRequest,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('useAnyway') useAnyway?: string | boolean,
+  ) {
+    const override =
+      useAnyway === true || useAnyway === 'true' || useAnyway === '1';
+    return this.tryOn.setPhoto(request.userId, file, { useAnyway: override });
   }
 
   @Delete('photo')
@@ -91,5 +105,23 @@ export class TryOnController {
     @Param('jobId', new ParseUUIDPipe()) jobId: string,
   ) {
     return this.tryOn.getJob(request.userId, jobId);
+  }
+
+  @Delete('jobs/:jobId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete one try-on look (cancels if still running)',
+  })
+  deleteJob(
+    @Req() request: UserRequest,
+    @Param('jobId', new ParseUUIDPipe()) jobId: string,
+  ) {
+    return this.tryOn.deleteJob(request.userId, jobId);
+  }
+
+  @Delete('jobs')
+  @ApiOperation({ summary: 'Delete all of the user try-on looks' })
+  deleteAllJobs(@Req() request: UserRequest) {
+    return this.tryOn.deleteAllJobs(request.userId);
   }
 }

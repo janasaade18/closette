@@ -6,13 +6,19 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
+  UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { SupabaseService } from '../supabase/supabase.service';
 import { TryOnPieceDto } from './dto/tryon.dto';
 import {
+  NormalizedBox,
+  computeTryOnCropBox,
   encodeLook,
   isOldLook,
   lookPath,
+  photoDimensions,
   shrinkPhoto,
   thumbPath,
 } from './look-image';
@@ -31,12 +37,24 @@ import { TryOnWorkerClient, TryOnWorkerError } from './tryon-worker.client';
 export const TRYON_PHOTOS_BUCKET = 'tryon-photos';
 export const TRYON_RESULTS_BUCKET = 'tryon-results';
 const BRAND_IMAGES_BUCKET = 'brand-product-images';
+const DEFAULT_GARMENT_ML_URL = 'http://127.0.0.1:8090';
+const PERSON_CHECK_TIMEOUT_MS = 5_000;
+const PHOTO_CHECK_UNAVAILABLE_WARNING = "We couldn't check this photo.";
 const SIGNED_URL_SECONDS = 60 * 60;
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 /** File names change with their content, so phones can keep them for good. */
 const CACHE_SECONDS = '31536000';
 
-type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+type PersonCheckResponse = {
+  ok: boolean;
+  blocking: boolean;
+  issue: string | null;
+  tip: string;
+  person_box: NormalizedBox | null;
+  crop_box: NormalizedBox;
+};
 
 type JobRow = {
   id: string;
@@ -48,6 +66,8 @@ type JobRow = {
   completed_steps: number;
   result_path: string | null;
   error: string | null;
+  engine?: string | null;
+  model_version?: string | null;
   created_at: string;
   finished_at: string | null;
 };
@@ -96,11 +116,21 @@ export class TryOnService implements OnModuleInit {
   private queue: Promise<void> = Promise.resolve();
   /** Old looks being converted, so two requests don't convert the same one. */
   private readonly converting = new Set<string>();
+  /** Jobs cancelled while queued or running so the worker loop stops immediately. */
+  private readonly cancelledJobs = new Set<string>();
+  private readonly garmentMlUrl: string;
 
   constructor(
     private readonly supabase: SupabaseService,
     private readonly worker: TryOnWorkerClient,
-  ) {}
+    @Optional() config?: ConfigService,
+  ) {
+    this.garmentMlUrl = (
+      config?.get<string>('CLOSETTE_GARMENT_ML_URL')?.trim() ||
+      process.env.CLOSETTE_GARMENT_ML_URL?.trim() ||
+      DEFAULT_GARMENT_ML_URL
+    ).replace(/\/$/, '');
+  }
 
   private get client() {
     return this.supabase.getClient();
@@ -133,7 +163,11 @@ export class TryOnService implements OnModuleInit {
     };
   }
 
-  async setPhoto(userId: string, file: UploadedPhoto | undefined) {
+  async setPhoto(
+    userId: string,
+    file: UploadedPhoto | undefined,
+    options?: { useAnyway?: boolean },
+  ) {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Choose a photo to upload.');
     }
@@ -145,6 +179,34 @@ export class TryOnService implements OnModuleInit {
         "That photo couldn't be read. Try another one.",
       );
     });
+
+    const check = await this.checkPersonPhoto(photo);
+    let overrideIssue: string | null = null;
+    let warning: string | undefined;
+    let cropBox: NormalizedBox;
+
+    if (check === null) {
+      const { width, height } = await photoDimensions(photo);
+      cropBox = computeTryOnCropBox(width, height);
+      warning = PHOTO_CHECK_UNAVAILABLE_WARNING;
+    } else if (!check.ok && check.blocking) {
+      throw new UnprocessableEntityException({
+        code: check.issue,
+        message: check.tip,
+      });
+    } else if (!check.ok && !check.blocking) {
+      if (!options?.useAnyway) {
+        throw new UnprocessableEntityException({
+          code: check.issue,
+          message: check.tip,
+          canOverride: true,
+        });
+      }
+      overrideIssue = check.issue;
+      cropBox = check.crop_box;
+    } else {
+      cropBox = check.crop_box;
+    }
 
     const previous = await this.photoPath(userId);
     // A new file name per upload, so cached try-ons of the old photo are never reused.
@@ -164,7 +226,10 @@ export class TryOnService implements OnModuleInit {
 
     const { error } = await this.client
       .from('users')
-      .update({ tryon_photo_path: path })
+      .update({
+        tryon_photo_path: path,
+        tryon_photo_override_issue: overrideIssue,
+      })
       .eq('id', userId);
     if (error) {
       throw new InternalServerErrorException(
@@ -178,14 +243,49 @@ export class TryOnService implements OnModuleInit {
     return {
       hasPhoto: true,
       photoUrl: await this.signedUrl(TRYON_PHOTOS_BUCKET, path),
+      crop_box: cropBox,
+      ...(warning ? { warning } : {}),
     };
+  }
+
+  private async checkPersonPhoto(
+    photo: Buffer,
+  ): Promise<PersonCheckResponse | null> {
+    const form = new FormData();
+    form.append(
+      'image',
+      new Blob([new Uint8Array(photo)], { type: 'image/webp' }),
+      'person.webp',
+    );
+    try {
+      const response = await fetch(`${this.garmentMlUrl}/v1/person/check`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(PERSON_CHECK_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        this.logger.warn(
+          `Person photo check answered ${response.status}; saving photo with warning.`,
+        );
+        return null;
+      }
+      return (await response.json()) as PersonCheckResponse;
+    } catch (error) {
+      this.logger.warn(
+        `Person photo check unreachable (${String(error)}); saving photo with warning.`,
+      );
+      return null;
+    }
   }
 
   async deletePhoto(userId: string) {
     const previous = await this.photoPath(userId);
     const { error } = await this.client
       .from('users')
-      .update({ tryon_photo_path: null })
+      .update({
+        tryon_photo_path: null,
+        tryon_photo_override_issue: null,
+      })
       .eq('id', userId);
     if (error) {
       throw new InternalServerErrorException(
@@ -302,6 +402,248 @@ export class TryOnService implements OnModuleInit {
     const rows = (data ?? []) as JobRow[];
     this.convertOldLooks(rows);
     return this.toViews(rows);
+  }
+
+  async deleteJob(userId: string, jobId: string): Promise<void> {
+    const { data: job, error } = await this.client
+      .from('tryon_jobs')
+      .select('*')
+      .eq('id', jobId)
+      .eq('user_id', userId)
+      .maybeSingle<JobRow>();
+    if (error) {
+      throw new InternalServerErrorException(error.message);
+    }
+    if (!job) {
+      throw new NotFoundException('This try-on does not exist.');
+    }
+
+    if (job.status === 'queued' || job.status === 'running') {
+      this.cancelledJobs.add(jobId);
+      const { error: cancelError } = await this.client
+        .from('tryon_jobs')
+        .update({
+          status: 'cancelled',
+          finished_at: new Date().toISOString(),
+        })
+        .eq('id', jobId)
+        .eq('user_id', userId);
+      if (cancelError) {
+        this.logger.warn(
+          `Could not mark try-on job ${jobId} cancelled: ${cancelError.message}`,
+        );
+      }
+    }
+
+    const [otherJobsRes, cacheRes] = await Promise.all([
+      this.client
+        .from('tryon_jobs')
+        .select(
+          'id, pieces, person_photo_path, result_path, engine, model_version',
+        )
+        .eq('user_id', userId)
+        .neq('id', jobId),
+      this.client
+        .from('tryon_cache')
+        .select('key, result_path')
+        .eq('user_id', userId),
+    ]);
+    if (otherJobsRes.error) {
+      throw new InternalServerErrorException(otherJobsRes.error.message);
+    }
+    if (cacheRes.error) {
+      throw new InternalServerErrorException(cacheRes.error.message);
+    }
+
+    const otherJobs = (otherJobsRes.data ?? []) as JobRow[];
+    const userCache = (cacheRes.data ?? []) as Array<{
+      key: string;
+      result_path: string;
+    }>;
+
+    const jobKeys = this.jobCacheKeys(job);
+    const protectedKeys = new Set<string>();
+    const protectedPaths = new Set<string>();
+    for (const other of otherJobs) {
+      if (other.result_path) {
+        protectedPaths.add(other.result_path);
+      }
+      for (const key of this.jobCacheKeys(other)) {
+        protectedKeys.add(key);
+      }
+    }
+    for (const row of userCache) {
+      if (protectedKeys.has(row.key)) {
+        protectedPaths.add(row.result_path);
+      }
+    }
+
+    const cacheRowsToDelete = userCache.filter(
+      (row) =>
+        (jobKeys.has(row.key) ||
+          (job.result_path !== null && row.result_path === job.result_path)) &&
+        !protectedKeys.has(row.key) &&
+        !protectedPaths.has(row.result_path),
+    );
+
+    const { error: deleteJobError } = await this.client
+      .from('tryon_jobs')
+      .delete()
+      .eq('id', jobId)
+      .eq('user_id', userId);
+    if (deleteJobError) {
+      throw new InternalServerErrorException(deleteJobError.message);
+    }
+
+    if (cacheRowsToDelete.length) {
+      const { error: deleteCacheError } = await this.client
+        .from('tryon_cache')
+        .delete()
+        .eq('user_id', userId)
+        .in(
+          'key',
+          cacheRowsToDelete.map((row) => row.key),
+        );
+      if (deleteCacheError) {
+        this.logger.warn(
+          `Could not remove tryon_cache rows for job ${jobId}: ${deleteCacheError.message}`,
+        );
+      }
+    }
+
+    const filesToRemove = new Set<string>();
+    const addResultFiles = (path: string | null) => {
+      if (!path || protectedPaths.has(path)) return;
+      filesToRemove.add(path);
+      if (!isOldLook(path)) {
+        filesToRemove.add(thumbPath(path));
+      }
+    };
+    addResultFiles(job.result_path);
+    for (const row of cacheRowsToDelete) {
+      addResultFiles(row.result_path);
+    }
+
+    if (filesToRemove.size) {
+      await this.client.storage
+        .from(TRYON_RESULTS_BUCKET)
+        .remove([...filesToRemove]);
+    }
+  }
+
+  async deleteAllJobs(userId: string): Promise<{ deleted: number }> {
+    const [jobsRes, cacheRes] = await Promise.all([
+      this.client
+        .from('tryon_jobs')
+        .select('id, status, result_path')
+        .eq('user_id', userId),
+      this.client
+        .from('tryon_cache')
+        .select('key, result_path')
+        .eq('user_id', userId),
+    ]);
+    if (jobsRes.error) {
+      throw new InternalServerErrorException(jobsRes.error.message);
+    }
+    if (cacheRes.error) {
+      throw new InternalServerErrorException(cacheRes.error.message);
+    }
+
+    const jobs = (jobsRes.data ?? []) as Array<{
+      id: string;
+      status: JobStatus;
+      result_path: string | null;
+    }>;
+    const cacheRows = (cacheRes.data ?? []) as Array<{
+      key: string;
+      result_path: string;
+    }>;
+
+    const activeIds = jobs
+      .filter((job) => job.status === 'queued' || job.status === 'running')
+      .map((job) => job.id);
+    if (activeIds.length) {
+      activeIds.forEach((id) => this.cancelledJobs.add(id));
+      await this.client
+        .from('tryon_jobs')
+        .update({
+          status: 'cancelled',
+          finished_at: new Date().toISOString(),
+        })
+        .eq('user_id', userId)
+        .in('id', activeIds);
+    }
+
+    const filesToRemove = new Set<string>();
+    const addResultFiles = (path: string | null) => {
+      if (!path) return;
+      filesToRemove.add(path);
+      if (!isOldLook(path)) {
+        filesToRemove.add(thumbPath(path));
+      }
+    };
+    for (const job of jobs) addResultFiles(job.result_path);
+    for (const row of cacheRows) addResultFiles(row.result_path);
+
+    const { error: deleteJobsError } = await this.client
+      .from('tryon_jobs')
+      .delete()
+      .eq('user_id', userId);
+    if (deleteJobsError) {
+      throw new InternalServerErrorException(deleteJobsError.message);
+    }
+
+    const { error: deleteCacheError } = await this.client
+      .from('tryon_cache')
+      .delete()
+      .eq('user_id', userId);
+    if (deleteCacheError) {
+      this.logger.warn(
+        `Could not remove tryon_cache rows for user ${userId}: ${deleteCacheError.message}`,
+      );
+    }
+
+    if (filesToRemove.size) {
+      await this.client.storage
+        .from(TRYON_RESULTS_BUCKET)
+        .remove([...filesToRemove]);
+    }
+
+    return { deleted: jobs.length };
+  }
+
+  private jobCacheKeys(
+    job: Pick<
+      JobRow,
+      'person_photo_path' | 'pieces' | 'engine' | 'model_version'
+    >,
+  ): Set<string> {
+    if (!job.engine || !job.model_version || !job.pieces?.length) {
+      return new Set();
+    }
+    const modelVersion = `${job.engine}:${job.model_version}`;
+    return new Set(
+      stepCacheKeys(job.person_photo_path, job.pieces, modelVersion),
+    );
+  }
+
+  private async isJobCancelled(jobId: string): Promise<boolean> {
+    if (this.cancelledJobs.has(jobId)) {
+      return true;
+    }
+    const { data, error } = await this.client
+      .from('tryon_jobs')
+      .select('status')
+      .eq('id', jobId)
+      .maybeSingle<{ status: JobStatus }>();
+    if (error) {
+      return false;
+    }
+    if (!data || data.status === 'cancelled') {
+      this.cancelledJobs.add(jobId);
+      return true;
+    }
+    return false;
   }
 
   private async resolvePieces(
@@ -427,6 +769,9 @@ export class TryOnService implements OnModuleInit {
   // ---------------------------------------------------------------- worker
 
   private async process(jobId: string): Promise<void> {
+    if (this.cancelledJobs.has(jobId)) {
+      return;
+    }
     const { data, error } = await this.client
       .from('tryon_jobs')
       .select('*')
@@ -437,9 +782,16 @@ export class TryOnService implements OnModuleInit {
       return;
     }
     const job = data;
+    if (job.status === 'cancelled') {
+      this.cancelledJobs.add(job.id);
+      return;
+    }
 
     try {
       const info = await this.worker.info();
+      if (await this.isJobCancelled(job.id)) {
+        return;
+      }
       await this.updateJob(job.id, {
         status: 'running',
         engine: info.engine,
@@ -468,6 +820,9 @@ export class TryOnService implements OnModuleInit {
 
       let resultPath = cachedPath;
       if (startIndex > 0) {
+        if (await this.isJobCancelled(job.id)) {
+          return;
+        }
         await this.updateJob(job.id, { completed_steps: startIndex });
       }
 
@@ -486,11 +841,19 @@ export class TryOnService implements OnModuleInit {
         const earlierSteps: Promise<unknown>[] = [];
 
         for (let index = startIndex; index < keys.length; index += 1) {
+          if (await this.isJobCancelled(job.id)) {
+            await Promise.all(earlierSteps);
+            return;
+          }
           current = await this.worker.step(
             current,
             garments[index - startIndex],
             CLOTH_TYPE_BY_SLOT[job.pieces[index].slot],
           );
+          if (await this.isJobCancelled(job.id)) {
+            await Promise.all(earlierSteps);
+            return;
+          }
           const stored = this.storeStep(job.user_id, keys[index], current);
           if (index < keys.length - 1) {
             // Only the cache depends on these; the look doesn't.
@@ -507,6 +870,10 @@ export class TryOnService implements OnModuleInit {
         await Promise.all(earlierSteps);
       }
 
+      if (await this.isJobCancelled(job.id)) {
+        return;
+      }
+
       await this.updateJob(job.id, {
         status: 'succeeded',
         completed_steps: keys.length,
@@ -514,6 +881,9 @@ export class TryOnService implements OnModuleInit {
         finished_at: new Date().toISOString(),
       });
     } catch (failure) {
+      if (await this.isJobCancelled(job.id)) {
+        return;
+      }
       const message =
         failure instanceof TryOnWorkerError
           ? failure.message

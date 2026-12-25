@@ -19,6 +19,7 @@ from inference.contract import error_body
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
+from quality.person_photo import check_person_photo
 from quality.product_check import SegmenterMissing, check_product
 from quality.save_prep import encode_cutout, prepare_save
 from taxonomy import MODEL_VERSION, load_taxonomy
@@ -34,7 +35,7 @@ HTTP_STATUS = {
 }
 
 
-def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
+def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Load the models before the first photo arrives (about 20 s on a laptop
@@ -55,6 +56,7 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.state.pipeline = pipeline
+    app.state.person_detector = person_detector
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -293,6 +295,49 @@ def create_app(pipeline: GarmentPipeline | None = None) -> FastAPI:
             parsed_classification,
             k=k if k is not None else 6,
         )
+
+    @app.post("/v1/person/check")
+    async def person_check(
+        image: UploadFile = File(...),
+    ) -> dict:
+        """Check a full-body person photo for See it on me."""
+        payload = await image.read(MAX_IMAGE_BYTES + 1)
+        try:
+            photo = load_image(payload)
+        except InvalidImage as exc:
+            raise HTTPException(
+                status_code=HTTP_STATUS.get(exc.code, 400),
+                detail=error_body(exc.code, exc.message),
+            ) from exc
+        segmenter = None
+        try:
+            segmenter = getattr(_pipeline(app), "segmenter", None)
+        except ImportError:
+            segmenter = None
+        try:
+            result = check_person_photo(
+                photo,
+                detector=app.state.person_detector,
+                segmenter=segmenter,
+            )
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=error_body("model_unavailable", str(exc)),
+            ) from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("person-check failed")
+            raise HTTPException(
+                status_code=500,
+                detail=error_body("model_error", str(exc)),
+            ) from exc
+        logger.info(
+            "person-check ok=%s blocking=%s issue=%s",
+            result["ok"],
+            result["blocking"],
+            result["issue"],
+        )
+        return result
 
     @app.post("/v1/garments/corrections")
     def corrections(body: dict) -> dict:

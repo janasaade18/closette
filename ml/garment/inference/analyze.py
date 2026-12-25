@@ -96,3 +96,7 @@ def warm_up(type_pipeline) -> None:
     matter = shared_matter()
     if matter.available or matter.try_download():
         matter.predict(canvas)
+    # Full-body person detector for See it on me (/v1/person/check).
+    from quality.person_photo import shared_person_detector
+
+    shared_person_detector().detect(canvas)
