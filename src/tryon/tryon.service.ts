@@ -23,11 +23,8 @@ import {
   thumbPath,
 } from './look-image';
 import {
-  LookExtra,
-  MAX_EXTRAS,
   CLOTH_TYPE_BY_SLOT,
   ResolvedPiece,
-  extraKind,
   orderForTryOn,
   outfitProblem,
   outfitSignature,
@@ -72,8 +69,6 @@ type JobRow = {
   user_id: string;
   status: JobStatus;
   pieces: ResolvedPiece[];
-  /** Missing until 20261228_accessories.sql has run. */
-  extras?: LookExtra[] | null;
   person_photo_path: string;
   total_steps: number;
   completed_steps: number;
@@ -104,8 +99,6 @@ export type TryOnJobView = {
   /** The piece being added right now, while running. */
   currentPiece: TryOnPieceView | null;
   pieces: TryOnPieceView[];
-  /** Shoes, a bag and accessories to show next to the picture. */
-  extras: LookExtra[];
   resultUrl: string | null;
   /** A small copy for lists. Null for looks that don't have one yet. */
   thumbUrl: string | null;
@@ -332,7 +325,6 @@ export class TryOnService implements OnModuleInit {
   async createJob(
     userId: string,
     requested: TryOnPieceDto[],
-    requestedExtras: TryOnPieceDto[] = [],
   ): Promise<TryOnJobView> {
     const personPhotoPath = await this.photoPath(userId);
     if (!personPhotoPath) {
@@ -359,7 +351,6 @@ export class TryOnService implements OnModuleInit {
     if (problem) {
       throw new BadRequestException(problem);
     }
-    const extras = await this.resolveExtras(userId, requestedExtras);
 
     const { data, error } = await this.client
       .from('tryon_jobs')
@@ -367,7 +358,6 @@ export class TryOnService implements OnModuleInit {
         user_id: userId,
         status: 'queued',
         pieces,
-        ...(extras.length ? { extras } : {}),
         person_photo_path: personPhotoPath,
         total_steps: pieces.length,
         completed_steps: 0,
@@ -782,87 +772,6 @@ export class TryOnService implements OnModuleInit {
       }
       return match;
     });
-  }
-
-  /** What goes with the look. A missing one is left out: it never stops a look. */
-  private async resolveExtras(
-    userId: string,
-    requested: TryOnPieceDto[],
-  ): Promise<LookExtra[]> {
-    const idsFrom = (source: 'closet' | 'shop') =>
-      requested.filter((item) => item.source === source).map((item) => item.id);
-    const closetIds = idsFrom('closet');
-    const shopIds = idsFrom('shop');
-    const found = new Map<string, LookExtra>();
-
-    if (closetIds.length) {
-      const { data, error } = await this.client
-        .from('garments')
-        .select('id, category, subcategory, cutout_url')
-        .eq('profile_id', userId)
-        .in('id', closetIds);
-      if (error) throw new InternalServerErrorException(error.message);
-      for (const row of (data ?? []) as Array<Record<string, string | null>>) {
-        const kind = extraKind(row.category, row.subcategory);
-        if (!kind) continue;
-        found.set(`closet:${row.id}`, {
-          source: 'closet',
-          id: row.id as string,
-          kind,
-          name: titleCase(row.subcategory ?? row.category ?? 'Accessory'),
-          imageUrl: row.cutout_url ?? null,
-          brandId: null,
-          brandName: null,
-          price: null,
-        });
-      }
-    }
-
-    if (shopIds.length) {
-      const { data, error } = await this.client
-        .from('brand_products')
-        .select(
-          'id, name, category, subcategory, image_path, price, brand_id, brands!inner(name, is_active)',
-        )
-        .in('id', shopIds)
-        .eq('is_active', true)
-        .eq('photo_status', 'approved');
-      if (error) throw new InternalServerErrorException(error.message);
-      type Brand = { name: string; is_active: boolean };
-      type Row = {
-        id: string;
-        name: string;
-        category: string | null;
-        subcategory: string | null;
-        image_path: string | null;
-        price: number | string | null;
-        brand_id: string;
-        brands: Brand | Brand[] | null;
-      };
-      for (const row of (data ?? []) as Row[]) {
-        const brand = Array.isArray(row.brands) ? row.brands[0] : row.brands;
-        const kind = extraKind(row.category, row.subcategory);
-        if (!kind || !brand?.is_active || !row.image_path) continue;
-        found.set(`shop:${row.id}`, {
-          source: 'shop',
-          id: row.id,
-          kind,
-          name: row.name,
-          imageUrl: this.client.storage
-            .from(BRAND_IMAGES_BUCKET)
-            .getPublicUrl(row.image_path).data.publicUrl,
-          brandId: row.brand_id,
-          brandName: brand.name,
-          price: row.price == null ? null : Number(row.price),
-        });
-      }
-    }
-
-    const keys = new Set(requested.map((item) => `${item.source}:${item.id}`));
-    return [...keys]
-      .map((key) => found.get(key))
-      .filter((item): item is LookExtra => Boolean(item))
-      .slice(0, MAX_EXTRAS);
   }
 
   // ---------------------------------------------------------------- worker
@@ -1287,7 +1196,6 @@ export class TryOnService implements OnModuleInit {
           ? pieces[row.completed_steps]
           : null,
       pieces,
-      extras: row.extras ?? [],
       resultUrl,
       thumbUrl,
       error: row.error,

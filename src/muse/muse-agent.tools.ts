@@ -196,7 +196,7 @@ export const AGENT_TOOL_DECLARATIONS = [
         enable_marketplace: {
           type: 'boolean',
           description:
-            'Allow Muse closet-first marketplace gap-fill when products are available',
+            'On unless you pass false: the shop fills only what the closet lacks (a layer, a bag, jewelry). Pass false when the user wants their own clothes only.',
         },
         notes: {
           type: 'string',
@@ -362,6 +362,20 @@ function asText(value: unknown): string {
     return String(value);
   }
   return '';
+}
+
+/**
+ * A new outfit may use the shop for what the closet lacks, such as a bag or
+ * earrings. Today's look is closet only unless the user turned the shop on.
+ */
+function usesShop(
+  args: Record<string, unknown>,
+  context: Record<string, unknown>,
+): boolean {
+  if (typeof args.enable_marketplace === 'boolean') {
+    return args.enable_marketplace;
+  }
+  return context.enableMarketplace !== false;
 }
 
 export async function executeAgentTool(input: {
@@ -855,6 +869,27 @@ export async function executeAgentTool(input: {
         },
         contextPatch: {
           lastOutfitItemIds: items,
+          // The next swap starts from this look, not from the first one.
+          ...(dailyOutfitCtx && swapped
+            ? {
+                dailyOutfit: {
+                  ...dailyOutfitCtx,
+                  pieces: basePieces.map((p) =>
+                    p === existingForSlot
+                      ? {
+                          ...p,
+                          id: replacementId,
+                          name: replacementLabel,
+                          source:
+                            replacementSource === 'marketplace'
+                              ? 'shop'
+                              : 'closet',
+                        }
+                      : p,
+                  ),
+                },
+              }
+            : {}),
         },
       };
     }
@@ -894,8 +929,7 @@ export async function executeAgentTool(input: {
             ? args.condition
             : undefined;
       const enableMarket =
-        (args.enable_marketplace === true ||
-          session.context.enableMarketplace === true) &&
+        usesShop(args, session.context) &&
         Boolean(session.marketplaceProducts?.length);
 
       const recentOutfits = session.recentOutfits?.length
@@ -963,15 +997,26 @@ export async function executeAgentTool(input: {
       const wardrobeById = new Map(
         session.wardrobe.map((item) => [asText(item.id), item]),
       );
+      const shopById = new Map(
+        (picked.marketplace_items ?? []).map((item) => [
+          asText(item.product_id),
+          item,
+        ]),
+      );
       const pieces = (picked.items ?? []).map((id) => {
         const item = wardrobeById.get(id);
+        const product = shopById.get(id);
         const role =
           Object.entries(picked.roles ?? {}).find(
             ([, value]) => value === id,
           )?.[0] ?? 'piece';
         return {
           role,
-          label: item ? garmentLabel(item) : 'closet piece',
+          label: item
+            ? garmentLabel(item)
+            : product
+              ? `${asText(product.name) || asText(product.subcategory)} (from the shop)`
+              : 'closet piece',
         };
       });
       return {

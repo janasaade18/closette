@@ -104,6 +104,29 @@ describe("accessories", () => {
         request(wardrobe, { limit: 10, marketplace: { enabled: true }, marketplace_products: [shopBag] }),
       ).body.recommendations;
     assert.ok(ask([...clothes(), accessory("bag", "own-bag", "brown")]).every((outfit) => outfit.roles.bag === "own-bag"));
+    const filled = ask(clothes());
+    assert.ok(filled.length > 1);
+    for (const outfit of filled) {
+      assert.equal(outfit.roles.bag, "shop-bag");
+      assert.deepEqual(outfit.marketplace_items.map((item) => item.product_id), ["shop-bag"]);
+      assert.equal(outfit.mixed, true);
+    }
+    assert.ok(looks(clothes()).every((outfit) => !outfit.roles.bag), "no shop, no shop bag");
+  });
+
+  it("keeps the clothes and the weather warning as they were, and stops at two shop accessories", () => {
+    const shop = [["bag", "p-bag"], ["earrings", "p-ear"], ["belt", "p-belt"]].map(([type, id]) =>
+      accessory(type, id, "black", { price: 40, in_stock: true, name: id }),
+    );
+    const cold = { weather: { temperature_c: 9 } };
+    const plain = recommend(request(clothes(), cold)).body;
+    const full = recommend(
+      request(clothes(), { ...cold, marketplace: { enabled: true }, marketplace_products: shop }),
+    ).body;
+    const core = (body) => body.recommendations.map((o) => [o.roles.top, o.roles.bottom, o.roles.footwear, o.score].join());
+    assert.deepEqual(core(full), core(plain));
+    assert.equal(full.status, plain.status);
+    assert.ok(full.recommendations.every((outfit) => outfit.marketplace_items.length === 2));
   });
 
   it("stores accessories apart so they don't weaken what a like says about the clothes", () => {

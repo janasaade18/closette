@@ -110,45 +110,6 @@ export function slotForProductCategory(
   return PRODUCT_CATEGORY_SLOTS[normalise(category)] ?? null;
 }
 
-/**
- * Shoes, a bag and accessories that go with the look. The model can't put them
- * on the person, so they are shown next to the picture and never dressed.
- */
-export type ExtraKind = 'shoes' | 'bag' | 'accessory';
-
-export const MAX_EXTRAS = 4;
-
-export type LookExtra = {
-  source: PieceSource;
-  id: string;
-  kind: ExtraKind;
-  name: string;
-  imageUrl: string | null;
-  brandId: string | null;
-  brandName: string | null;
-  price: number | null;
-};
-
-// Jewelry is where necklaces were before they joined Accessories.
-const EXTRA_KINDS: Record<string, ExtraKind> = {
-  footwear: 'shoes',
-  shoes: 'shoes',
-  bags: 'bag',
-  accessories: 'accessory',
-  jewelry: 'accessory',
-};
-
-/** Null for clothes: those belong on the person. */
-export function extraKind(
-  category: string | null | undefined,
-  subcategory?: string | null,
-): ExtraKind | null {
-  const kind = EXTRA_KINDS[normalise(category)] ?? null;
-  return kind === 'accessory' && normalise(subcategory) === 'bag'
-    ? 'bag'
-    : kind;
-}
-
 /** Returns a message for the user when the outfit can't be tried on, else null. */
 export function outfitProblem(slots: readonly TryOnSlot[]): string | null {
   if (slots.length === 0) {

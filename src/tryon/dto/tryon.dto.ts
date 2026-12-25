@@ -1,11 +1,10 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsIn,
-  IsOptional,
   IsUUID,
   ValidateNested,
 } from 'class-validator';
@@ -15,10 +14,7 @@ export class TryOnPieceDto {
   @IsIn(['closet', 'shop'])
   source!: 'closet' | 'shop';
 
-  @ApiProperty({
-    format: 'uuid',
-    description: 'garments.id or brand_products.id',
-  })
+  @ApiProperty({ format: 'uuid', description: 'garments.id or brand_products.id' })
   @IsUUID()
   id!: string;
 }
@@ -35,16 +31,4 @@ export class CreateTryOnJobDto {
   @ValidateNested({ each: true })
   @Type(() => TryOnPieceDto)
   pieces!: TryOnPieceDto[];
-
-  @ApiPropertyOptional({
-    type: [TryOnPieceDto],
-    description:
-      'Up to four shoes, bags or accessories to show next to the picture. They are not put on the person.',
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(4)
-  @ValidateNested({ each: true })
-  @Type(() => TryOnPieceDto)
-  extras?: TryOnPieceDto[];
 }

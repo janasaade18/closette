@@ -4,16 +4,20 @@
  * The ranker was trained on outfits without them, so an accessory only ever
  * lowered an outfit's score and never reached the user. Choosing them last
  * keeps the ranking of the clothes as it was, and an outfit can carry a bag, a
- * piece of jewelry and one more accessory.
+ * piece of jewelry and one more accessory. The closet comes first; the shop
+ * fills what the closet does not have.
  */
 import { outfitViolations } from "../compatibility_rules/rules.js";
 import { itemPreScore } from "../ranking/affinity.js";
+import { productFitsOutfitCore } from "../marketplace/mix.js";
 import { pairHarmony } from "../ranking/rank.js";
 import { ACCESSORY_ROLES } from "../schemas/constants.js";
 import { makeOutfit } from "./generate.js";
 
 /** Lets the next outfit in the same answer show a different bag or necklace. */
 const ALREADY_SHOWN = 0.6;
+/** From the shop, at most this many accessories in one outfit. */
+const MAX_FROM_SHOP = 2;
 /** Nobody wears these to the gym. */
 const NOT_FOR_SPORT = new Set(["necklace", "earrings", "belt", "scarf"]);
 
@@ -36,24 +40,27 @@ function best(options, outfit, shown, context, profile, config) {
   return scored[0]?.item ?? null;
 }
 
-/** `eligible` already passed the item rules (weather, occasion, dislikes). */
-export function addAccessories(outfits, eligible, context, profile, config) {
+/**
+ * `eligible` already passed the item rules (weather, occasion, dislikes), and
+ * `products` the shop rules (stock, budget, gender). No products: closet only.
+ */
+export function addAccessories(outfits, eligible, context, profile, config, products = []) {
   const sport = context?.occasion === "athletic";
-  const byRole = Object.fromEntries(
-    ACCESSORY_ROLES.map((role) => [
-      role,
-      eligible.filter((item) => item.role === role && !(sport && NOT_FOR_SPORT.has(item.subcategory))),
-    ]),
-  );
+  const inRole = (items, role) =>
+    items.filter((item) => item.role === role && !(sport && NOT_FOR_SPORT.has(item.subcategory)));
   const shown = new Map();
   return outfits.map((outfit) => {
     let dressed = outfit;
+    let fromShop = 0;
     for (const role of ACCESSORY_ROLES) {
-      if (dressed.roles[role]) continue; // The shop already filled this place.
-      const allowed = byRole[role].filter(
-        (item) => outfitViolations({ items: [...dressed.items, item] }, context).length === 0,
-      );
-      const item = best(allowed, dressed, shown, context, profile, config);
+      if (dressed.roles[role]) continue;
+      const allowed = (item) => outfitViolations({ items: [...dressed.items, item] }, context).length === 0;
+      const pick = (items) => best(items.filter(allowed), dressed, shown, context, profile, config);
+      let item = pick(inRole(eligible, role));
+      if (!item && fromShop < MAX_FROM_SHOP) {
+        item = pick(inRole(products, role).filter((product) => productFitsOutfitCore(outfit, product)));
+        if (item) fromShop += 1;
+      }
       if (!item) continue;
       const roleMap = Object.fromEntries(dressed.items.map((piece) => [piece.role, piece]));
       const next = makeOutfit({ ...roleMap, [role]: item });
@@ -65,7 +72,17 @@ export function addAccessories(outfits, eligible, context, profile, config) {
         items: next.items,
         itemIds: next.itemIds,
         roles: next.roles,
-        ...(dressed.item_sources ? { item_sources: { ...dressed.item_sources, [item.id]: "wardrobe" } } : {}),
+        ...(dressed.item_sources
+          ? {
+              item_sources: {
+                ...dressed.item_sources,
+                [item.id]: item.source === "marketplace" ? "marketplace" : "wardrobe",
+              },
+            }
+          : {}),
+        ...(item.source === "marketplace"
+          ? { mixed: true, marketplace_ids: [...(dressed.marketplace_ids ?? []), item.id] }
+          : {}),
       };
     }
     return dressed;

@@ -70,6 +70,19 @@ describe('swapping one accessory in chat', () => {
     expect(outfitPayload?.outfit.items).toHaveLength(6);
   });
 
+  it('remembers the change for the next swap', async () => {
+    const { contextPatch } = await swap('bag', all);
+    const next = contextPatch?.dailyOutfit as { pieces: Array<{ id: string }> };
+    expect(next.pieces.map((piece) => piece.id)).toEqual([
+      'shirt',
+      'jeans',
+      'boots',
+      'clutch',
+      'chain',
+      'belt',
+    ]);
+  });
+
   it('swaps a necklace for earrings, whatever the word used', async () => {
     for (const word of ['jewelry', 'necklace', 'earrings']) {
       const { outfitPayload } = await swap(word, all);
@@ -96,5 +109,73 @@ describe('swapping one accessory in chat', () => {
   it('says so when there is nothing else to swap in', async () => {
     const result = await swap('belt', all);
     expect(result.response.ok).toBe(false);
+  });
+});
+
+describe('accessories from the shop in chat', () => {
+  const recommend = async (
+    args: Record<string, unknown>,
+    context: Record<string, unknown>,
+  ) => {
+    let body: Record<string, unknown> = {};
+    const muse = {
+      recommend: (sent: Record<string, unknown>) => {
+        body = sent;
+        return Promise.resolve({
+          status: 'ok',
+          recommendation_id: 'r',
+          recommendations: [
+            {
+              outfit_id: 'o',
+              items: ['shirt', 'p1'],
+              roles: { top: 'shirt', jewelry: 'p1' },
+              score: 0.9,
+              reasons: [],
+              marketplace_items: [{ product_id: 'p1', name: 'Gold hoops' }],
+            },
+          ],
+        });
+      },
+    } as unknown as MuseHttpClient;
+    const session = {
+      userId: 'me',
+      wardrobe,
+      context,
+      marketplaceProducts: [{ id: 'p1' }],
+    } as unknown as AgentSession;
+    const { response } = await executeAgentTool({
+      name: 'recommend_outfits',
+      args,
+      session,
+      muse,
+      weather: {} as WeatherClient,
+    });
+    return {
+      shop: (body.marketplace as { enabled: boolean }).enabled,
+      pieces: (response.outfit as { pieces: Array<{ label: string }> }).pieces,
+    };
+  };
+
+  it('may use the shop for a new outfit, but not for the closet-only daily look', async () => {
+    expect((await recommend({}, {})).shop).toBe(true);
+    expect((await recommend({ enable_marketplace: false }, {})).shop).toBe(
+      false,
+    );
+    expect((await recommend({}, { enableMarketplace: false })).shop).toBe(
+      false,
+    );
+    expect(
+      (
+        await recommend(
+          { enable_marketplace: true },
+          { enableMarketplace: false },
+        )
+      ).shop,
+    ).toBe(true);
+  });
+
+  it('tells Muse which piece is from the shop', async () => {
+    const { pieces } = await recommend({}, {});
+    expect(pieces[1].label).toBe('Gold hoops (from the shop)');
   });
 });

@@ -1,18 +1,9 @@
--- Accessories: necklaces and earrings are accessories, not a category of their
--- own, and a try-on look remembers the shoes, bag and accessories that go with it.
--- Safe to run more than once.
+-- Accessories: necklaces and earrings are accessories, not a category of
+-- their own. Safe to run more than once.
 
 begin;
 
--- 1. What goes with a look, shown next to the picture:
---    [{ source, id, kind, name, imageUrl, brandId, brandName, price }]
-alter table public.tryon_jobs
-  add column if not exists extras jsonb not null default '[]'::jsonb;
-
-comment on column public.tryon_jobs.extras is
-  'Shoes, a bag and accessories shown next to the picture. They are not put on the person.';
-
--- 2. Jewelry joins Accessories.
+-- Jewelry joins Accessories.
 --    The old rule only allowed necklaces under Jewelry.
 alter table public.brand_products
   drop constraint if exists brand_products_necklace_taxonomy_check;

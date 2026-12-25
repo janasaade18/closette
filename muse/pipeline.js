@@ -322,6 +322,7 @@ export function recommend(request, deps = {}) {
     let retrievedComplements = [];
     let catalogMissing = false;
     let productsConsidered = 0;
+    let shopAccessories = [];
 
     if (marketplaceOn) {
       const catalog = resolveMarketplaceCatalog(value, deps, config);
@@ -350,6 +351,7 @@ export function recommend(request, deps = {}) {
 
       // Closet-first: mixed outfits only gap-fill missing roles (see mix.js).
       const includeMixed = marketplaceOpts?.includeMixed !== false;
+      if (includeMixed) shopAccessories = filtered.accepted.filter((product) => ACCESSORY_ROLES.includes(product.role));
       if (includeMixed && products.length) {
         const mixConfig = {
           ...config,
@@ -401,7 +403,7 @@ export function recommend(request, deps = {}) {
       return preferLayer(ranked);
     })();
     const chosen = selectDiverse(rankedForSelect, value.limit, config);
-    const selected = addAccessories(chosen, eligible, effectiveContext, profile, config);
+    const selected = addAccessories(chosen, eligible, effectiveContext, profile, config, shopAccessories);
     return {
       eligible,
       excluded,
@@ -490,7 +492,8 @@ export function recommend(request, deps = {}) {
     weatherExcluded.length > 0 &&
     weatherExcluded.length >= Math.max(1, Math.ceil(excluded.length * 0.5));
   let status = selected.length ? "ok" : weatherBlocked ? "weather_unsuitable" : "insufficient_candidates";
-  const mixedSelected = usage.mixed_outfits > 0;
+  // A necklace from the shop does not replace a missing coat.
+  const mixedSelected = summarizeMarketplaceUsage(chosen).mixed_outfits > 0;
   const cold = typeof tempC === "number" && tempC <= (config.coldTempC ?? 18);
   const wet = value.context.weather?.condition === "rain" || value.context.weather?.condition === "snow";
   const needsLayer = cold || wet;

@@ -89,7 +89,7 @@ export class TryOnController {
       'Pieces come from the closet or the shop. The worker dresses the photo one garment at a time (bottom, top or dress, outer layer) and caches every step. Poll GET /tryon/jobs/:id for progress.',
   })
   createJob(@Req() request: UserRequest, @Body() dto: CreateTryOnJobDto) {
-    return this.tryOn.createJob(request.userId, dto.pieces, dto.extras);
+    return this.tryOn.createJob(request.userId, dto.pieces);
   }
 
   @Get('jobs')

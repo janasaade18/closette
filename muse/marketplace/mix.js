@@ -99,13 +99,11 @@ export function generateMixedCandidates(wardrobeItems, marketplaceProducts, cont
     mixed.push(cloneOutfitMeta(outfit, ids));
   };
 
-  // Closet can complete looks → only optional gap-fill (missing outerwear / bag / jewelry / etc.).
+  // Closet can complete looks → only optional gap-fill (missing outerwear / etc.).
   if (wardrobeOnly.length) {
     const bases = wardrobeOnly.slice(0, Math.min(40, wardrobeOnly.length));
-    // Accessories join the outfit later, so an owned bag is not in `bases` yet.
-    const owned = new Set(wardrobeItems.map((item) => item.role).filter((role) => ACCESSORY_ROLES.includes(role)));
     for (const product of marketplaceProducts) {
-      if (owned.has(product.role)) continue;
+      if (ACCESSORY_ROLES.includes(product.role)) continue; // They join after the ranking.
       for (const base of bases) {
         if (mixed.length >= maxMixed) break;
         push(fillMissingRole(base, product));
