@@ -3,13 +3,18 @@ import {
   TryOnSlot,
   orderForTryOn,
   outfitProblem,
+  outfitSignature,
   resumePoint,
   slotForClosetGarment,
   slotForProductCategory,
   stepCacheKeys,
 } from './tryon-plan';
 
-function piece(slot: TryOnSlot, id = slot, imagePath = `${id}.png`): ResolvedPiece {
+function piece(
+  slot: TryOnSlot,
+  id = slot,
+  imagePath = `${id}.png`,
+): ResolvedPiece {
   return {
     source: 'closet',
     id,
@@ -52,14 +57,26 @@ describe('tryon-plan', () => {
   });
 
   it('applies the bottom first and the outer layer last', () => {
-    const ordered = orderForTryOn([piece('outer'), piece('top'), piece('bottom')]);
+    const ordered = orderForTryOn([
+      piece('outer'),
+      piece('top'),
+      piece('bottom'),
+    ]);
     expect(ordered.map((p) => p.slot)).toEqual(['bottom', 'top', 'outer']);
   });
 
   it('shares cache keys for a common prefix and changes them after it', () => {
     const base = [piece('bottom'), piece('top')];
-    const withJacket = stepCacheKeys('me.jpg', [...base, piece('outer', 'jacket')], 'v1');
-    const withCoat = stepCacheKeys('me.jpg', [...base, piece('outer', 'coat')], 'v1');
+    const withJacket = stepCacheKeys(
+      'me.jpg',
+      [...base, piece('outer', 'jacket')],
+      'v1',
+    );
+    const withCoat = stepCacheKeys(
+      'me.jpg',
+      [...base, piece('outer', 'coat')],
+      'v1',
+    );
     expect(withJacket.slice(0, 2)).toEqual(withCoat.slice(0, 2));
     expect(withJacket[2]).not.toEqual(withCoat[2]);
   });
@@ -69,22 +86,49 @@ describe('tryon-plan', () => {
     const [key] = stepCacheKeys('me.jpg', outfit, 'v1');
     expect(stepCacheKeys('me-2.jpg', outfit, 'v1')[0]).not.toEqual(key);
     expect(stepCacheKeys('me.jpg', outfit, 'v2')[0]).not.toEqual(key);
-    expect(stepCacheKeys('me.jpg', [piece('top', 'top', 'new.png')], 'v1')[0]).not.toEqual(key);
+    expect(
+      stepCacheKeys('me.jpg', [piece('top', 'top', 'new.png')], 'v1')[0],
+    ).not.toEqual(key);
   });
 
   it('resumes after the latest cached step', () => {
     const keys = ['a', 'b', 'c'];
-    expect(resumePoint(keys, new Map())).toEqual({ startIndex: 0, cachedPath: null });
+    expect(resumePoint(keys, new Map())).toEqual({
+      startIndex: 0,
+      cachedPath: null,
+    });
     expect(resumePoint(keys, new Map([['a', 'a.png']]))).toEqual({
       startIndex: 1,
       cachedPath: 'a.png',
     });
     expect(
-      resumePoint(keys, new Map([['a', 'a.png'], ['b', 'b.png']])),
+      resumePoint(
+        keys,
+        new Map([
+          ['a', 'a.png'],
+          ['b', 'b.png'],
+        ]),
+      ),
     ).toEqual({ startIndex: 2, cachedPath: 'b.png' });
     expect(resumePoint(keys, new Map([['c', 'c.png']]))).toEqual({
       startIndex: 3,
       cachedPath: 'c.png',
     });
+  });
+
+  it('builds a model-independent outfit signature sensitive to photo and garments', () => {
+    const base = [piece('bottom'), piece('top')];
+    expect(outfitSignature('me.webp', base)).toEqual(
+      outfitSignature('me.webp', [piece('bottom'), piece('top')]),
+    );
+    expect(outfitSignature('me-2.webp', base)).not.toEqual(
+      outfitSignature('me.webp', base),
+    );
+    expect(
+      outfitSignature('me.webp', [
+        piece('bottom'),
+        piece('top', 'top', 'v2.png'),
+      ]),
+    ).not.toEqual(outfitSignature('me.webp', base));
   });
 });

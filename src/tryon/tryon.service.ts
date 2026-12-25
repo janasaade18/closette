@@ -27,15 +27,23 @@ import {
   ResolvedPiece,
   orderForTryOn,
   outfitProblem,
+  outfitSignature,
   resumePoint,
   slotForClosetGarment,
   slotForProductCategory,
   stepCacheKeys,
 } from './tryon-plan';
-import { TryOnWorkerClient, TryOnWorkerError } from './tryon-worker.client';
+import {
+  TryOnWorkerClient,
+  TryOnWorkerError,
+  type WorkerInfo,
+  type WorkerRole,
+} from './tryon-worker.client';
 
 export const TRYON_PHOTOS_BUCKET = 'tryon-photos';
 export const TRYON_RESULTS_BUCKET = 'tryon-results';
+export const BOTH_OFFLINE_MESSAGE =
+  'New looks are paused right now. Your saved looks still work.';
 const BRAND_IMAGES_BUCKET = 'brand-product-images';
 const DEFAULT_GARMENT_ML_URL = 'http://127.0.0.1:8090';
 const PERSON_CHECK_TIMEOUT_MS = 5_000;
@@ -788,86 +796,64 @@ export class TryOnService implements OnModuleInit {
     }
 
     try {
-      const info = await this.worker.info();
+      // Reuse an identical look already made by either worker, even when both
+      // workers are offline.
+      const existing = await this.findExistingLook(job);
       if (await this.isJobCancelled(job.id)) {
         return;
       }
-      await this.updateJob(job.id, {
-        status: 'running',
-        engine: info.engine,
-        model_version: info.version,
-      });
-
-      const modelVersion = `${info.engine}:${info.version}`;
-      const keys = stepCacheKeys(
-        job.person_photo_path,
-        job.pieces,
-        modelVersion,
-      );
-      const { data: hits, error: cacheError } = await this.client
-        .from('tryon_cache')
-        .select('key, result_path')
-        .in('key', keys);
-      if (cacheError) {
-        throw new Error(cacheError.message);
+      if (existing) {
+        await this.updateJob(job.id, {
+          status: 'succeeded',
+          completed_steps: job.pieces.length,
+          result_path: existing.result_path,
+          engine: existing.engine,
+          model_version: existing.model_version,
+          worker: existing.worker,
+          finished_at: new Date().toISOString(),
+        });
+        return;
       }
-      const cached = new Map(
-        ((hits ?? []) as Array<{ key: string; result_path: string }>).map(
-          (hit) => [hit.key, hit.result_path],
-        ),
-      );
-      const { startIndex, cachedPath } = resumePoint(keys, cached);
 
-      let resultPath = cachedPath;
-      if (startIndex > 0) {
+      const chosen = await this.worker.selectWorker();
+      if (await this.isJobCancelled(job.id)) {
+        return;
+      }
+      if (!chosen) {
+        await this.updateJob(job.id, {
+          status: 'failed',
+          error: BOTH_OFFLINE_MESSAGE,
+          finished_at: new Date().toISOString(),
+        });
+        return;
+      }
+
+      let resultPath: string | null;
+      try {
+        resultPath = await this.runLookOnWorker(job, chosen);
+      } catch (failure) {
+        const canFailover =
+          chosen.role === 'main' &&
+          failure instanceof TryOnWorkerError &&
+          failure.retriable;
+        if (!canFailover) {
+          throw failure;
+        }
+        // Don't start a deleted look again on the backup.
         if (await this.isJobCancelled(job.id)) {
           return;
         }
-        await this.updateJob(job.id, { completed_steps: startIndex });
-      }
-
-      if (startIndex < keys.length) {
-        // Everything is fetched at once, and each step is stored while the next
-        // one is made, so a slow connection doesn't hold up the GPU.
-        const [start, ...garments] = await Promise.all([
-          cachedPath
-            ? this.download(TRYON_RESULTS_BUCKET, cachedPath)
-            : this.download(TRYON_PHOTOS_BUCKET, job.person_photo_path),
-          ...job.pieces
-            .slice(startIndex)
-            .map((piece) => this.download(piece.imageBucket, piece.imagePath)),
-        ]);
-        let current = start;
-        const earlierSteps: Promise<unknown>[] = [];
-
-        for (let index = startIndex; index < keys.length; index += 1) {
-          if (await this.isJobCancelled(job.id)) {
-            await Promise.all(earlierSteps);
-            return;
-          }
-          current = await this.worker.step(
-            current,
-            garments[index - startIndex],
-            CLOTH_TYPE_BY_SLOT[job.pieces[index].slot],
-          );
-          if (await this.isJobCancelled(job.id)) {
-            await Promise.all(earlierSteps);
-            return;
-          }
-          const stored = this.storeStep(job.user_id, keys[index], current);
-          if (index < keys.length - 1) {
-            // Only the cache depends on these; the look doesn't.
-            earlierSteps.push(
-              stored.catch((failure) =>
-                this.logger.warn(`Step not cached: ${String(failure)}`),
-              ),
-            );
-            await this.updateJob(job.id, { completed_steps: index + 1 });
-          } else {
-            resultPath = await stored;
-          }
+        this.logger.warn(
+          `Main try-on worker stopped on job ${job.id}; restarting once on backup: ${failure.message}`,
+        );
+        const backup = await this.worker.probeReady('backup');
+        if (await this.isJobCancelled(job.id)) {
+          return;
         }
-        await Promise.all(earlierSteps);
+        if (!backup) {
+          throw new TryOnWorkerError(BOTH_OFFLINE_MESSAGE, false);
+        }
+        resultPath = await this.runLookOnWorker(job, backup);
       }
 
       if (await this.isJobCancelled(job.id)) {
@@ -876,7 +862,7 @@ export class TryOnService implements OnModuleInit {
 
       await this.updateJob(job.id, {
         status: 'succeeded',
-        completed_steps: keys.length,
+        completed_steps: job.pieces.length,
         result_path: resultPath,
         finished_at: new Date().toISOString(),
       });
@@ -895,6 +881,135 @@ export class TryOnService implements OnModuleInit {
         finished_at: new Date().toISOString(),
       });
     }
+  }
+
+  private async findExistingLook(job: JobRow): Promise<{
+    result_path: string;
+    engine: string | null;
+    model_version: string | null;
+    worker: WorkerRole | null;
+  } | null> {
+    const { data, error } = await this.client
+      .from('tryon_jobs')
+      .select('pieces, result_path, engine, model_version, worker')
+      .eq('user_id', job.user_id)
+      .eq('status', 'succeeded')
+      .eq('person_photo_path', job.person_photo_path)
+      .eq('total_steps', job.pieces.length)
+      .not('result_path', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error || !data?.length) {
+      return null;
+    }
+    const target = outfitSignature(job.person_photo_path, job.pieces);
+    type ExistingRow = {
+      pieces: ResolvedPiece[] | null;
+      result_path: string | null;
+      engine: string | null;
+      model_version: string | null;
+      worker: WorkerRole | null;
+    };
+    for (const row of data as ExistingRow[]) {
+      if (!row.result_path || !Array.isArray(row.pieces)) continue;
+      if (outfitSignature(job.person_photo_path, row.pieces) === target) {
+        return {
+          result_path: row.result_path,
+          engine: row.engine ?? null,
+          model_version: row.model_version ?? null,
+          worker: row.worker ?? null,
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Runs every step of a look on a single worker so results never mix.
+   * Stops early, with null, once the job is cancelled.
+   */
+  private async runLookOnWorker(
+    job: JobRow,
+    info: WorkerInfo,
+  ): Promise<string | null> {
+    await this.updateJob(job.id, {
+      status: 'running',
+      completed_steps: 0,
+      engine: info.engine,
+      model_version: info.version,
+      worker: info.role,
+    });
+
+    const modelVersion = `${info.engine}:${info.version}`;
+    const keys = stepCacheKeys(job.person_photo_path, job.pieces, modelVersion);
+    const { data: hits, error: cacheError } = await this.client
+      .from('tryon_cache')
+      .select('key, result_path')
+      .in('key', keys);
+    if (cacheError) {
+      throw new Error(cacheError.message);
+    }
+    const cached = new Map(
+      ((hits ?? []) as Array<{ key: string; result_path: string }>).map(
+        (hit) => [hit.key, hit.result_path],
+      ),
+    );
+    const { startIndex, cachedPath } = resumePoint(keys, cached);
+
+    let resultPath = cachedPath;
+    if (startIndex > 0) {
+      if (await this.isJobCancelled(job.id)) {
+        return null;
+      }
+      await this.updateJob(job.id, { completed_steps: startIndex });
+    }
+
+    if (startIndex < keys.length) {
+      // Everything is fetched at once, and each step is stored while the next
+      // one is made, so a slow connection doesn't hold up the GPU.
+      const [start, ...garments] = await Promise.all([
+        cachedPath
+          ? this.download(TRYON_RESULTS_BUCKET, cachedPath)
+          : this.download(TRYON_PHOTOS_BUCKET, job.person_photo_path),
+        ...job.pieces
+          .slice(startIndex)
+          .map((piece) => this.download(piece.imageBucket, piece.imagePath)),
+      ]);
+      let current = start;
+      const earlierSteps: Promise<unknown>[] = [];
+
+      for (let index = startIndex; index < keys.length; index += 1) {
+        if (await this.isJobCancelled(job.id)) {
+          await Promise.all(earlierSteps);
+          return null;
+        }
+        current = await this.worker.step(
+          current,
+          garments[index - startIndex],
+          CLOTH_TYPE_BY_SLOT[job.pieces[index].slot],
+          info.role,
+        );
+        if (await this.isJobCancelled(job.id)) {
+          await Promise.all(earlierSteps);
+          return null;
+        }
+        const stored = this.storeStep(job.user_id, keys[index], current);
+        if (index < keys.length - 1) {
+          // Only the cache depends on these; the look doesn't.
+          earlierSteps.push(
+            stored.catch((failure) =>
+              this.logger.warn(`Step not cached: ${String(failure)}`),
+            ),
+          );
+          await this.updateJob(job.id, { completed_steps: index + 1 });
+        } else {
+          resultPath = await stored;
+        }
+      }
+      await Promise.all(earlierSteps);
+    }
+
+    return resultPath;
   }
 
   /** Saves one finished step, with its small copy, and remembers it. */
