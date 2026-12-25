@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import {
+  computeTryOnCropBox,
   encodeLook,
   isOldLook,
   lookPath,
@@ -58,5 +59,11 @@ describe('look images', () => {
 
   it('rejects a file that is not an image', async () => {
     await expect(shrinkPhoto(Buffer.from('nope'))).rejects.toThrow();
+  });
+
+  it('computes the center 3:4 crop box matching tryon/imaging.py', () => {
+    expect(computeTryOnCropBox(768, 1024)).toEqual([0, 0, 1, 1]);
+    expect(computeTryOnCropBox(400, 300)).toEqual([0.2188, 0, 0.5625, 1]);
+    expect(computeTryOnCropBox(900, 1600)).toEqual([0, 0.125, 1, 0.75]);
   });
 });
