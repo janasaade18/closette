@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "task": "garment-type",
   "policy": {
     "abstain_below": 0.35,
@@ -42,7 +42,7 @@
       "id": "accessories",
       "name": "Accessories",
       "definition": "An item worn or carried with an outfit that is not a primary clothing garment.",
-      "types": ["hat", "scarf", "belt", "bag", "gloves", "other-accessories"]
+      "types": ["hat", "scarf", "belt", "bag", "gloves", "necklace", "earrings", "other-accessories"]
     }
   ],
   "labels": {
@@ -277,13 +277,30 @@
       "supervision": "zero-shot",
       "ambiguous_with": []
     },
+    "necklace": {
+      "name": "Necklace",
+      "prompt": "a necklace, a chain or pendant worn around the neck",
+      "definition": "A chain, pendant, or string of beads worn around the neck.",
+      "supervision": "zero-shot",
+      "ambiguous_with": ["earrings"]
+    },
+    "earrings": {
+      "name": "Earrings",
+      "prompt": "a pair of earrings",
+      "definition": "Jewelry worn on the ears, usually photographed as a pair.",
+      "supervision": "zero-shot",
+      "ambiguous_with": ["necklace"]
+    },
     "other-accessories": {
       "name": "Other accessories",
-      "prompt": "a fashion accessory such as glasses, a tie, or jewelry",
-      "definition": "An accessory that is not a hat, scarf, belt, bag, or gloves, such as glasses, a tie, or jewelry.",
+      "prompt": "a fashion accessory such as glasses, a watch, a bracelet, or a tie",
+      "definition": "An accessory that is not a hat, scarf, belt, bag, gloves, necklace, or earrings, such as glasses, a watch, a bracelet, or a tie.",
       "supervision": "weak",
       "ambiguous_with": []
     }
+  },
+  "not_supported": {
+    "ring": "a finger ring"
   },
   "ambiguous_cases": [
     {

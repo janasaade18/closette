@@ -1,5 +1,4 @@
 import {
-  CATEGORY_ROLE,
   NEUTRAL_COLORS,
   SEASONS,
   SUBCATEGORY_CATEGORY,
@@ -9,6 +8,7 @@ import {
   normSeason,
   normStyle,
   normToken,
+  roleFor,
 } from "./constants.js";
 
 const PATTERN_CANONICAL = {
@@ -254,6 +254,6 @@ export function normalizeGarment(raw) {
     availability: normAvailability(raw.availability),
     unsuitableConditions: stringList(raw.unsuitable_conditions),
     incompatibleWith: stringList(raw.incompatible_with),
-    role: category ? (CATEGORY_ROLE[category] ?? null) : null,
+    role: roleFor(category, subcategory),
   };
 }

@@ -33,6 +33,8 @@ CLOTHES = (UPPER, SKIRT, PANTS, DRESS)
 
 # The shop categories that Muse can put in an outfit and See it on me can dress.
 CLOTHING_CATEGORIES = {"tops", "bottoms", "dresses", "outerwear"}
+# SegFormer often finds nothing in these photos, but the type model can still name them.
+LYING_ALONE_CATEGORIES = {"shoes", "bags", "accessories", "jewelry"}
 # Garment groups from taxonomy.json that agree with each shop category.
 CATEGORY_GROUPS = {
     "tops": {"tops"},
@@ -42,6 +44,7 @@ CATEGORY_GROUPS = {
     "shoes": {"footwear"},
     "bags": {"accessories"},
     "accessories": {"accessories"},
+    "jewelry": {"accessories"},  # products saved before jewelry joined accessories
 }
 
 MIN_SIDE = 500  # px, shorter side

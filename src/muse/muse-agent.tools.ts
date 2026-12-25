@@ -65,6 +65,26 @@ export function validateRecentOutfits(value: unknown): RecentOutfitEntry[] {
   return cleaned;
 }
 
+/** What someone may call an accessory, and the place it has in an outfit. */
+const ACCESSORY_SLOTS: Record<string, string> = {
+  bag: 'bag',
+  bags: 'bag',
+  jewelry: 'jewelry',
+  jewellery: 'jewelry',
+  necklace: 'jewelry',
+  earrings: 'jewelry',
+  accessory: 'accessory',
+  hat: 'accessory',
+  scarf: 'accessory',
+  belt: 'accessory',
+  gloves: 'accessory',
+};
+
+/** Same places as roleFor in muse/schemas/constants.js. */
+function accessorySlot(subcategory: string): string {
+  return ACCESSORY_SLOTS[subcategory.toLowerCase()] ?? 'accessory';
+}
+
 const SWAP_ROTATION_RULES: Record<
   string,
   { penalty: number; days: number } | undefined
@@ -176,7 +196,7 @@ export const AGENT_TOOL_DECLARATIONS = [
         enable_marketplace: {
           type: 'boolean',
           description:
-            'Allow Muse closet-first marketplace gap-fill when products are available',
+            'On unless you pass false: the shop fills only what the closet lacks (a layer, a bag, jewelry). Pass false when the user wants their own clothes only.',
         },
         notes: {
           type: 'string',
@@ -188,13 +208,14 @@ export const AGENT_TOOL_DECLARATIONS = [
   {
     name: 'swap_piece',
     description:
-      'Replace ONE piece (slot) in Today’s outfit while keeping all other pieces fixed. Use when the user asks to swap a single item (e.g. shoes, outer layer, top, bottom, dress, accessory).',
+      'Replace ONE piece (slot) in Today’s outfit while keeping all other pieces fixed. Use when the user asks to swap a single item (e.g. shoes, outer layer, top, bottom, dress, bag, necklace, belt).',
     parameters: {
       type: 'object',
       properties: {
         slot: {
           type: 'string',
-          description: 'outer | top | bottom | dress | shoes | accessory',
+          description:
+            'outer | top | bottom | dress | shoes | bag | jewelry (necklace or earrings) | accessory (hat, scarf, belt, gloves)',
         },
         current_piece_id: {
           type: 'string',
@@ -341,6 +362,20 @@ function asText(value: unknown): string {
     return String(value);
   }
   return '';
+}
+
+/**
+ * A new outfit may use the shop for what the closet lacks, such as a bag or
+ * earrings. Today's look is closet only unless the user turned the shop on.
+ */
+function usesShop(
+  args: Record<string, unknown>,
+  context: Record<string, unknown>,
+): boolean {
+  if (typeof args.enable_marketplace === 'boolean') {
+    return args.enable_marketplace;
+  }
+  return context.enableMarketplace !== false;
 }
 
 export async function executeAgentTool(input: {
@@ -524,7 +559,7 @@ export async function executeAgentTool(input: {
     }
     case 'swap_piece': {
       const rawSlot = asText(args.slot).toLowerCase();
-      const slot =
+      let slot =
         rawSlot === 'outerwear' || rawSlot === 'outer'
           ? 'outer'
           : rawSlot === 'footwear' || rawSlot === 'shoes'
@@ -535,11 +570,8 @@ export async function executeAgentTool(input: {
               ? 'dress'
               : rawSlot === 'bottoms' || rawSlot === 'bottom'
                 ? 'bottom'
-                : rawSlot === 'accessories' ||
-                    rawSlot === 'accessory' ||
-                    rawSlot === 'bag'
-                  ? 'accessory'
-                  : 'top';
+                : ACCESSORY_SLOTS[rawSlot] ||
+                  (rawSlot === 'accessories' ? 'accessory' : 'top');
 
       const slotToRole: Record<string, string> = {
         outer: 'outerwear',
@@ -547,6 +579,8 @@ export async function executeAgentTool(input: {
         bottom: 'bottom',
         dress: 'one_piece',
         shoes: 'footwear',
+        bag: 'bag',
+        jewelry: 'jewelry',
         accessory: 'accessory',
       };
       const slotCategories: Record<string, string[]> = {
@@ -555,8 +589,13 @@ export async function executeAgentTool(input: {
         bottom: ['bottoms'],
         dress: ['one-piece', 'dresses'],
         shoes: ['footwear', 'shoes'],
-        accessory: ['accessories', 'bags'],
+        bag: ['accessories', 'bags'],
+        jewelry: ['accessories', 'jewelry'],
+        accessory: ['accessories'],
       };
+      const fitsSlot = (item: Record<string, unknown>) =>
+        !ACCESSORY_SLOTS[slot] ||
+        accessorySlot(asText(item.subcategory)) === slot;
 
       const dailyOutfitCtx =
         typeof session.context.dailyOutfit === 'object' &&
@@ -568,8 +607,25 @@ export async function executeAgentTool(input: {
             })
           : null;
       const basePieces = Array.isArray(dailyOutfitCtx?.pieces)
-        ? dailyOutfitCtx.pieces.filter((p) => typeof p?.id === 'string')
+        ? dailyOutfitCtx.pieces
+            .filter((p) => typeof p?.id === 'string')
+            // The app sends every accessory as "accessory". The bag, the
+            // jewelry and the rest each have their own place in an outfit.
+            .map((p) => {
+              if (p.slot !== 'accessory') return p;
+              const item = [
+                ...session.wardrobe,
+                ...(session.marketplaceProducts ?? []),
+              ].find((known) => asText(known.id) === p.id);
+              return { ...p, slot: accessorySlot(asText(item?.subcategory)) };
+            })
         : [];
+
+      // "Swap the accessory" means the one that is there.
+      if (slot === 'accessory' && !basePieces.some((p) => p.slot === slot)) {
+        const worn = basePieces.filter((p) => ACCESSORY_SLOTS[p.slot ?? '']);
+        if (worn.length === 1) slot = worn[0].slot as string;
+      }
 
       const existingForSlot = basePieces.find((p) => p.slot === slot);
       const excludeId =
@@ -583,7 +639,7 @@ export async function executeAgentTool(input: {
         const id = asText(item.id);
         if (!id || id === excludeId) return false;
         const cat = asText(item.category).toLowerCase();
-        return wantedCats.includes(cat);
+        return wantedCats.includes(cat) && fitsSlot(item);
       });
 
       const marketCandidates = enableMarket
@@ -591,7 +647,7 @@ export async function executeAgentTool(input: {
             const id = asText(item.id);
             if (!id || id === excludeId) return false;
             const cat = asText(item.category).toLowerCase();
-            return wantedCats.includes(cat);
+            return wantedCats.includes(cat) && fitsSlot(item);
           })
         : [];
 
@@ -813,6 +869,27 @@ export async function executeAgentTool(input: {
         },
         contextPatch: {
           lastOutfitItemIds: items,
+          // The next swap starts from this look, not from the first one.
+          ...(dailyOutfitCtx && swapped
+            ? {
+                dailyOutfit: {
+                  ...dailyOutfitCtx,
+                  pieces: basePieces.map((p) =>
+                    p === existingForSlot
+                      ? {
+                          ...p,
+                          id: replacementId,
+                          name: replacementLabel,
+                          source:
+                            replacementSource === 'marketplace'
+                              ? 'shop'
+                              : 'closet',
+                        }
+                      : p,
+                  ),
+                },
+              }
+            : {}),
         },
       };
     }
@@ -852,8 +929,7 @@ export async function executeAgentTool(input: {
             ? args.condition
             : undefined;
       const enableMarket =
-        (args.enable_marketplace === true ||
-          session.context.enableMarketplace === true) &&
+        usesShop(args, session.context) &&
         Boolean(session.marketplaceProducts?.length);
 
       const recentOutfits = session.recentOutfits?.length
@@ -921,15 +997,26 @@ export async function executeAgentTool(input: {
       const wardrobeById = new Map(
         session.wardrobe.map((item) => [asText(item.id), item]),
       );
+      const shopById = new Map(
+        (picked.marketplace_items ?? []).map((item) => [
+          asText(item.product_id),
+          item,
+        ]),
+      );
       const pieces = (picked.items ?? []).map((id) => {
         const item = wardrobeById.get(id);
+        const product = shopById.get(id);
         const role =
           Object.entries(picked.roles ?? {}).find(
             ([, value]) => value === id,
           )?.[0] ?? 'piece';
         return {
           role,
-          label: item ? garmentLabel(item) : 'closet piece',
+          label: item
+            ? garmentLabel(item)
+            : product
+              ? `${asText(product.name) || asText(product.subcategory)} (from the shop)`
+              : 'closet piece',
         };
       });
       return {

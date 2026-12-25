@@ -35,7 +35,7 @@ Optional: occasion, season, weather, limit, profile, and a per-request `preferen
 
 Each garment needs an id. Category, subcategory, colors, pattern, seasons, temperature range, formality, style tags, and availability are all optional. Missing fields stay missing. A known subcategory such as `t-shirt` supplies the category `tops` from the taxonomy.
 
-V1 outfits are top + bottom + footwear, or a one-piece plus footwear. A coat or blazer and one accessory are added only in the cases in `candidate_generation/STRUCTURES.md`. If those slots cannot be filled, Muse returns fewer outfits.
+V1 outfits are top + bottom + footwear, or a one-piece plus footwear. A coat or blazer, a bag, a piece of jewelry and one other accessory are added only in the cases in `candidate_generation/STRUCTURES.md`. If those slots cannot be filled, Muse returns fewer outfits.
 
 ## Scores and reasons
 

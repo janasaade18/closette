@@ -24,7 +24,6 @@ export function defaultConfig() {
     slotBeam: runtime.slot_beam,
     maxCandidates: runtime.max_candidates,
     outerwearBeam: runtime.outerwear_beam,
-    accessoryBeam: runtime.accessory_beam,
     coldTempC: runtime.cold_temp_c,
     coolSeasons: [...runtime.cool_seasons],
     feedbackMinEvents: runtime.feedback_min_events,
