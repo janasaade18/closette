@@ -124,6 +124,8 @@ Returns `image/png` (768 x 1024) with headers `X-Tryon-Engine`,
 | `CATVTON_BASE_MODEL` | `booksforcharlie/stable-diffusion-inpainting` | Base inpainting model: a folder or a Hugging Face name |
 | `CATVTON_ATTN_MODEL` | `zhengchong/CatVTON` | CatVTON weights with DensePose and SCHP: a folder or a Hugging Face name |
 | `CATVTON_PRECISION` | `bf16` | `no`, `fp16` or `bf16` |
+| `TRYON_SAFETY_ATTEMPTS` | `3` | Seeds tried when CatVTON's safety filter flags a result. Each attempt costs one full generation |
+| `CATVTON_MASK_DEVICE` | `cuda` | `cuda` or `cpu` (set to `cpu` to move AutoMasker off the GPU if VRAM runs out) |
 | `TRYON_MODEL_VERSION` | `catvton-mix-1`, or the Space's name | Change it to invalidate Nest's cache |
 | `TRYON_API_KEY` | empty | Shared secret with Nest |
 | `TRYON_WARM_UP` | `1` | Load the model at startup |
