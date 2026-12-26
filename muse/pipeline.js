@@ -1,8 +1,9 @@
 import { defaultConfig } from "./config.js";
 import { normalizeGarment } from "./schemas/garment.js";
 import { validateRecommendRequest } from "./schemas/validate.js";
-import { API_VERSION, MODEL_VERSION, normStyle, normToken } from "./schemas/constants.js";
+import { ACCESSORY_ROLES, API_VERSION, MODEL_VERSION, normStyle, normToken } from "./schemas/constants.js";
 import { partitionItems, outfitViolations } from "./compatibility_rules/rules.js";
+import { addAccessories } from "./candidate_generation/accessories.js";
 import { generateCandidates } from "./candidate_generation/generate.js";
 import { occasionFallbackOrder } from "./ranking/affinity.js";
 import { rankOutfits, selectDiverse } from "./ranking/rank.js";
@@ -81,6 +82,7 @@ function snapshot(outfit) {
   return {
     outfit_id: outfit.outfitId,
     garment_ids: [...outfit.itemIds],
+    accessory_ids: ACCESSORY_ROLES.map((role) => outfit.roles[role]).filter(Boolean),
     score: outfit.score,
     features: outfit.features,
     reasons: [...outfit.reasons],
@@ -320,6 +322,7 @@ export function recommend(request, deps = {}) {
     let retrievedComplements = [];
     let catalogMissing = false;
     let productsConsidered = 0;
+    let shopAccessories = [];
 
     if (marketplaceOn) {
       const catalog = resolveMarketplaceCatalog(value, deps, config);
@@ -348,6 +351,7 @@ export function recommend(request, deps = {}) {
 
       // Closet-first: mixed outfits only gap-fill missing roles (see mix.js).
       const includeMixed = marketplaceOpts?.includeMixed !== false;
+      if (includeMixed) shopAccessories = filtered.accepted.filter((product) => ACCESSORY_ROLES.includes(product.role));
       if (includeMixed && products.length) {
         const mixConfig = {
           ...config,
@@ -398,7 +402,8 @@ export function recommend(request, deps = {}) {
       if (wardrobe.length) return [...preferLayer(wardrobe), ...preferLayer(mixed)];
       return preferLayer(ranked);
     })();
-    const selected = selectDiverse(rankedForSelect, value.limit, config);
+    const chosen = selectDiverse(rankedForSelect, value.limit, config);
+    const selected = addAccessories(chosen, eligible, effectiveContext, profile, config, shopAccessories);
     return {
       eligible,
       excluded,
@@ -408,6 +413,7 @@ export function recommend(request, deps = {}) {
       productsConsidered,
       catalogMissing,
       ranked,
+      chosen,
       selected,
     };
   };
@@ -440,6 +446,7 @@ export function recommend(request, deps = {}) {
     productsConsidered,
     catalogMissing,
     ranked,
+    chosen,
     selected,
   } = attempt;
 
@@ -485,7 +492,8 @@ export function recommend(request, deps = {}) {
     weatherExcluded.length > 0 &&
     weatherExcluded.length >= Math.max(1, Math.ceil(excluded.length * 0.5));
   let status = selected.length ? "ok" : weatherBlocked ? "weather_unsuitable" : "insufficient_candidates";
-  const mixedSelected = usage.mixed_outfits > 0;
+  // A necklace from the shop does not replace a missing coat.
+  const mixedSelected = summarizeMarketplaceUsage(chosen).mixed_outfits > 0;
   const cold = typeof tempC === "number" && tempC <= (config.coldTempC ?? 18);
   const wet = value.context.weather?.condition === "rain" || value.context.weather?.condition === "snow";
   const needsLayer = cold || wet;
@@ -558,7 +566,7 @@ export function recommend(request, deps = {}) {
   };
 
   if (deps.store && selected.length) {
-    const shown = new Set(shownIds);
+    const shown = new Set(chosen.map((outfit) => outfit.outfitId));
     deps.store.saveRecommendation({
       recommendation_id: recommendationId,
       user_id: value.userId,

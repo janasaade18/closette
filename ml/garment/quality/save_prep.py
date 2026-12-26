@@ -35,6 +35,7 @@ KNOWN_FIELDS = ("category", "subcategory", "confidence", "color", "pattern", "te
 # again by every phone that shows the closet.
 CUTOUT_MAX_SIDE = 1280
 CUTOUT_WEBP_QUALITY = 90
+JEWELRY = {"necklace", "earrings"}
 
 
 def encode_cutout(cutout: Image.Image) -> tuple[bytes, str]:
@@ -157,6 +158,10 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
             )
         garment = cp._describe(image, cp._item_from_type(typed), k)
 
+    if str(garment.get("subcategory") or "") in JEWELRY:
+        # SegFormer has no jewelry label. Whatever it called one earring would
+        # make the cutout drop the other, so the matte decides alone.
+        localization = None
     if localization is not None:
         mask, label_map, core = localization.mask, localization.label_map, localization.core_mask()
     else:

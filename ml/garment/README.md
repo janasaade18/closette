@@ -128,7 +128,7 @@ Apply `supabase/migrations/20261107_garments_wardrobe.sql` and create the `wardr
 
 ## What the response means
 
-`category` and `subcategory` are ids from `taxonomy.json` (version 2). `confidence` is the top softmax score between 0 and 1. It is not a calibrated probability.
+`category` and `subcategory` are ids from `taxonomy.json` (version 3). `confidence` is the top softmax score between 0 and 1. It is not a calibrated probability.
 
 | status | meaning |
 | --- | --- |

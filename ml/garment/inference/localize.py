@@ -90,8 +90,9 @@ CROP_PADDING = 0.08
 class Localization:
     bbox: tuple[int, int, int, int]
     mask: np.ndarray
-    coarse_label: str
-    groups: set[str]
+    # None when the item was found by its background, not by SegFormer.
+    coarse_label: str | None
+    groups: set[str] | None
     # Full-resolution SegFormer labels, used by the cutout to spot a person.
     label_map: np.ndarray | None = None
 

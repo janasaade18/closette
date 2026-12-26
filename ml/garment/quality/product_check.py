@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from PIL import Image
 
-from quality.product_photo import CATEGORY_GROUPS, check_photo, is_too_dark
+from quality.product_photo import CATEGORY_GROUPS, LYING_ALONE_CATEGORIES, check_photo, is_too_dark
 from quality.save_prep import _color_pattern
 
 
@@ -31,7 +31,8 @@ def check_product(type_pipeline, image: Image.Image, *, category: str | None, k:
     label_map = localization.label_map if localization is not None else None
     decision = check_photo(label_map, **seen)
     details = None
-    if decision.status != "rejected" and localization is not None and (category or "").lower() != "jewelry":
+    alone = (category or "").strip().lower() in LYING_ALONE_CATEGORIES
+    if decision.status != "rejected" and (localization is not None or alone):
         typed = type_pipeline.predict_image(image, include_mask=True, localization=localization)
         decision = check_photo(
             label_map,

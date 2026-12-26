@@ -142,6 +142,17 @@ class CheckProductTest(unittest.TestCase):
         self.assertEqual(body["status"], "approved")
         self.assertIsNone(body["details"]["color"])
 
+    def test_a_necklace_segformer_cannot_see_is_still_named(self) -> None:
+        photo = Image.new("RGB", (600, 600), (240, 238, 235))
+        photo.paste((190, 150, 60), (250, 150, 350, 420))
+        with patch("quality.product_check._color_pattern") as cp:
+            cp.return_value._describe.return_value = {}
+            for category in ("Accessories", "Jewelry"):
+                pipeline = GarmentPipeline(FakeClassifier({"necklace": 0.9}), FakeSegmenter(None))
+                body = check_product(pipeline, photo, category=category)
+                self.assertEqual(body["status"], "approved")
+                self.assertEqual((body["details"]["subcategory"], body["details"]["sure"]), ("necklace", True))
+
     def test_nothing_is_approved_without_the_segmentation_model(self) -> None:
         with self.assertRaises(SegmenterMissing):
             self.ask(self.full(TOP), segmenter=False)

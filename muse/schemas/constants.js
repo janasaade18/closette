@@ -9,7 +9,7 @@ export const TAXONOMY = {
   "one-piece": ["dress", "jumpsuit", "romper"],
   outerwear: ["jacket", "coat", "blazer", "trench-coat", "raincoat"],
   footwear: ["sneakers", "boots", "sandals", "formal-shoes", "flats", "heels"],
-  accessories: ["hat", "scarf", "belt", "bag", "gloves", "other-accessories"],
+  accessories: ["hat", "scarf", "belt", "bag", "gloves", "necklace", "earrings", "other-accessories"],
 };
 
 export const CATEGORY_ROLE = {
@@ -20,6 +20,24 @@ export const CATEGORY_ROLE = {
   footwear: "footwear",
   accessories: "accessory",
 };
+
+/**
+ * Accessories fill three places in an outfit, so a bag, a piece of jewelry and
+ * a belt or scarf can be worn together. Everything else is "accessory".
+ */
+export const SUBCATEGORY_ROLE = {
+  bag: "bag",
+  necklace: "jewelry",
+  earrings: "jewelry",
+};
+
+export const ACCESSORY_ROLES = ["bag", "jewelry", "accessory"];
+
+/** The place a garment fills in an outfit, or null when its category is unknown. */
+export function roleFor(category, subcategory) {
+  const role = CATEGORY_ROLE[category] ?? null;
+  return role === "accessory" ? (SUBCATEGORY_ROLE[subcategory] ?? role) : role;
+}
 
 export const SUBCATEGORY_CATEGORY = Object.fromEntries(
   Object.entries(TAXONOMY).flatMap(([category, subs]) => subs.map((sub) => [sub, category])),
@@ -157,7 +175,7 @@ export const FEEDBACK_SOURCES = ["wardrobe", "marketplace"];
 /** A reason code that names what was wrong. "other" stays weak. */
 export const SPECIFIC_DISLIKE_REASONS = new Set(["color", "formality", "weather", "style", "comfort"]);
 
-export const ROLE_ORDER = ["one_piece", "top", "bottom", "footwear", "outerwear", "accessory"];
+export const ROLE_ORDER = ["one_piece", "top", "bottom", "footwear", "outerwear", ...ACCESSORY_ROLES];
 
 export function normToken(value) {
   if (typeof value !== "string") return null;

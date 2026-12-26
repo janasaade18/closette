@@ -6,7 +6,6 @@
   "slot_beam": 8,
   "max_candidates": 240,
   "outerwear_beam": 2,
-  "accessory_beam": 1,
   "cold_temp_c": 18,
   "cool_seasons": ["fall", "winter"],
   "feedback_min_events": 3,

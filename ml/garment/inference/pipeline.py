@@ -13,9 +13,15 @@ from PIL import Image
 from inference.classify import Scores, build_classifier
 from inference.contract import classification_body
 from inference.localize import SegFormerSegmenter, padded_box
+from inference.plain_item import find_plain_item
 from taxonomy import is_ambiguous, load_taxonomy, type_to_group
 
 logger = logging.getLogger("closette.garment")
+
+# What SegFormer can miss when nobody is wearing it.
+PLAIN_ITEM_CATEGORIES = {"accessories", "footwear"}
+# Needed to name an item on a background that hides where it is.
+WHOLE_PHOTO_SCORE = 0.5
 
 
 class ModelError(Exception):
@@ -44,12 +50,11 @@ class GarmentPipeline:
             segmenter_ran = True
         else:
             localization, segmenter_ran = self._localize(image)
-        if segmenter_ran and localization is None:
-            return self._blank(
-                "no_garment",
-                segmenter_name=getattr(self.segmenter, "name", None),
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
+        # SegFormer saw no clothes. An accessory lying alone is still possible.
+        unseen = segmenter_ran and localization is None
+        if unseen:
+            localization = find_plain_item(image)
+        whole_photo = unseen and localization is None
 
         crop = image
         bbox = None
@@ -76,12 +81,25 @@ class GarmentPipeline:
             scores = self.classifier.predict(crop)
         except Exception as exc:
             raise ModelError("The classifier failed to score this image.") from exc
+        category = self._category_of(scores)
+        segmenter_name = getattr(self.segmenter, "name", None) if segmenter_ran else None
+        elapsed = (time.perf_counter() - started) * 1000
+        if scores.not_supported and category == "accessories":
+            return self._blank("not_supported", segmenter_name, elapsed)
+        # Only something SegFormer can miss counts, or any object on a table
+        # would become a t-shirt. Without a box the model has to be surer.
+        if unseen and category not in PLAIN_ITEM_CATEGORIES:
+            return self._blank("no_garment", segmenter_name, elapsed)
+        if whole_photo:
+            if self._top(scores)[1] < WHOLE_PHOTO_SCORE:
+                return self._blank("no_garment", segmenter_name, elapsed)
+            bbox = [0, 0, image.width, image.height]
         if crop is not image:
             scores = self._resolve_skirt_dress(image, scores, coarse_label, coarse_groups or set())
             scores = self._resolve_pants_as_jumpsuit(image, scores, coarse_label)
             scores = self._resolve_hidden_sleeves(image, scores)
 
-        return self._decide(
+        result = self._decide(
             scores,
             coarse_groups=coarse_groups,
             bbox=bbox,
@@ -90,6 +108,10 @@ class GarmentPipeline:
             segmenter_name=getattr(self.segmenter, "name", None) if segmenter_ran else None,
             latency_ms=(time.perf_counter() - started) * 1000,
         )
+        if whole_photo and result["status"] == "success":
+            # The box is the whole photo, so the color may be the table's.
+            result.update(status="review", reason="low_confidence")
+        return result
 
     def _localize(self, image: Image.Image):
         """Return the localization and whether the segmenter actually ran."""

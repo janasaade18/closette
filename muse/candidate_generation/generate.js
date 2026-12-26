@@ -22,7 +22,6 @@ function groupByRole(items) {
     one_piece: [],
     footwear: [],
     outerwear: [],
-    accessory: [],
   };
   for (const item of items) {
     if (groups[item.role]) groups[item.role].push(item);
@@ -106,7 +105,8 @@ function withRole(outfit, role, item) {
 
 /**
  * v1 structures: top + bottom + footwear, or one-piece + footwear.
- * Outerwear and one accessory are optional and capped.
+ * Outerwear is optional and capped. Accessories are added to the outfits that
+ * are shown, in accessories.js.
  */
 export function generateCandidates(items, context, profile, config) {
   const groups = groupByRole(items);
@@ -121,7 +121,6 @@ export function generateCandidates(items, context, profile, config) {
   const cool = suggestsCoolLayer(context, config);
   const outers = groups.outerwear.filter((item) => cool || tailoredOuterwear(item, context));
   const outerPool = beam(outers, config.outerwearBeam, context, profile, config);
-  const accessoryPool = beam(groups.accessory, config.accessoryBeam, context, profile, config);
 
   const seen = new Set();
   const candidates = [];
@@ -134,20 +133,10 @@ export function generateCandidates(items, context, profile, config) {
 
   for (const base of bases) {
     if (candidates.length >= config.maxCandidates) break;
-    const variants = [base];
+    push(base);
     for (const coat of outerPool) {
-      const layered = withRole(base, "outerwear", coat);
-      if (layered) variants.push(layered);
+      push(withRole(base, "outerwear", coat));
     }
-    const withAccessories = [];
-    for (const variant of variants) {
-      withAccessories.push(variant);
-      for (const accessory of accessoryPool) {
-        const dressed = withRole(variant, "accessory", accessory);
-        if (dressed) withAccessories.push(dressed);
-      }
-    }
-    for (const variant of withAccessories) push(variant);
   }
   return candidates;
 }

@@ -21,7 +21,7 @@ The numbers above are the contract's shape, not a measured prediction.
 
 Also returned:
 
-- `reason` — null on success, otherwise `low_confidence`, `ambiguous_pair`, `localization_disagrees`, or `no_garment`
+- `reason` — null on success, otherwise `low_confidence`, `ambiguous_pair`, `localization_disagrees`, `no_garment`, or `not_supported` (a ring)
 - `alternatives` — top three `{category, subcategory, confidence}` on success and review, null when unclear
 - `latency_ms`
 - `models.classifier`, `models.classifier_id`, `models.segmenter`, `models.taxonomy_version`, `models.embedding_dim`

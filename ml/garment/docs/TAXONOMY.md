@@ -1,4 +1,4 @@
-# Garment taxonomy v2
+# Garment taxonomy v3
 
 `taxonomy.json` is the versioned source. Every subcategory id belongs to one category. Ids are kebab-case and are the values the API returns. Display names live in `labels.<id>.name`.
 
@@ -13,7 +13,7 @@ A category is never used as a subcategory. `tops` is a category. `t-shirt` is a 
 | one-piece | dress, jumpsuit, romper |
 | outerwear | jacket, coat, blazer, trench-coat, raincoat |
 | footwear | sneakers, boots, sandals, formal-shoes, flats, heels |
-| accessories | hat, scarf, belt, bag, gloves, other-accessories |
+| accessories | hat, scarf, belt, bag, gloves, necklace, earrings, other-accessories |
 
 Each label has a one-sentence definition and a FashionCLIP prompt in `taxonomy.json`.
 
@@ -42,6 +42,10 @@ Each label has a one-sentence definition and a FashionCLIP prompt in `taxonomy.j
 **Footwear.** A label that only says "shoe" is skipped. It is not stored as sneakers. A boot covers the ankle. Sandals are open. Heels have a raised heel. Flats do not.
 
 **Vest and cardigan.** DeepFashion2 vest, Fashionpedia vest, and Fashionpedia cardigan are skipped. They are not forced into tank-top or sweater.
+
+**Jewelry.** Necklaces and earrings are the only jewelry types. A watch or bracelet is `other-accessories`. Rings are not detected: `not_supported` in `taxonomy.json` holds a prompt for them that is compared with the labels but never returned, so a ring comes back `unclear` with reason `not_supported` instead of being called earrings. Necklace and earrings ask for review when their scores stay within 0.08.
+
+**Items lying alone.** SegFormer has no jewelry label and can miss a bag, belt, or hat nobody is wearing. When it finds nothing, `inference/plain_item.py` looks for one item on a plain background. On a busy background the whole photo is classified instead, and the answer is at most `review`. Only accessories and footwear are accepted that way.
 
 **Hat vs hood.** A hood sewn onto a hoodie is part of the hoodie, not a hat.
 

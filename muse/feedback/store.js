@@ -125,6 +125,7 @@ export function recordFeedback(body, deps) {
     outfit_id: outfit.outfit_id,
     user_id: recommendation.user_id,
     garment_ids: [...outfit.garment_ids],
+    accessory_ids: [...(outfit.accessory_ids ?? [])],
     context: recommendation.context,
     action: value.action,
     reason: value.reason,

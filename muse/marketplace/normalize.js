@@ -5,12 +5,6 @@
 import { normalizeGarment } from "../schemas/garment.js";
 import { normToken } from "../schemas/constants.js";
 
-function readMm(value) {
-  if (value == null || value === "") return null;
-  const number = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
 function readSizes(raw) {
   if (Array.isArray(raw.sizes)) {
     return raw.sizes.map((entry) => String(entry).trim()).filter(Boolean);
@@ -50,22 +44,6 @@ export function normalizeMarketplaceProduct(raw) {
         : typeof raw.imageUrl === "string"
           ? raw.imageUrl.trim()
           : null,
-    jewelryKind:
-      typeof raw.jewelry_kind === "string"
-        ? raw.jewelry_kind
-        : typeof raw.jewelryKind === "string"
-          ? raw.jewelryKind
-          : null,
-    necklaceLengthMm: readMm(raw.necklace_length_mm ?? raw.necklaceLengthMm),
-    necklaceWidthMm: readMm(raw.necklace_width_mm ?? raw.necklaceWidthMm),
-    pendantDiameterMm: readMm(raw.pendant_diameter_mm ?? raw.pendantDiameterMm),
-    tryOnAssetUrl:
-      typeof raw.try_on_asset_url === "string"
-        ? raw.try_on_asset_url
-        : typeof raw.tryOnAssetUrl === "string"
-          ? raw.tryOnAssetUrl
-          : null,
-    tryOnEnabled: raw.try_on_enabled === true || raw.tryOnEnabled === true,
   };
 }
 

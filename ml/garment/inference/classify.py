@@ -31,6 +31,9 @@ class Scores:
     embedding: list[float] | None
     model_name: str
     model_id: str
+    # Set when the photo looks more like something Closette doesn't keep, such
+    # as a ring, than like any label. Those things never become a label.
+    not_supported: str | None = None
 
 
 class ZeroShotClassifier:
@@ -42,21 +45,26 @@ class ZeroShotClassifier:
         self._processor = None
         self._device = None
         self._prompt_rows = prompts(self.taxonomy)
+        self._other_rows = list(self.taxonomy.get("not_supported", {}).items())
 
     def predict(self, image: Image.Image) -> Scores:
         self._ensure()
         import torch
 
         ids = [row[0] for row in self._prompt_rows]
-        texts = [row[1] for row in self._prompt_rows]
+        texts = [row[1] for row in (*self._prompt_rows, *self._other_rows)]
         inputs = self._processor(text=texts, images=image, return_tensors="pt", padding=True)
         inputs = {key: value.to(self._device) for key, value in inputs.items()}
         with torch.no_grad():
             output = self._model(**inputs)
-        probabilities = output.logits_per_image.softmax(dim=-1)[0].detach().cpu()
+        logits = output.logits_per_image[0].detach().cpu()
+        # The labels' scores are the same as without the extra prompts.
+        probabilities = logits[: len(ids)].softmax(dim=-1)
+        best = int(logits.argmax())
+        not_supported = self._other_rows[best - len(ids)][0] if best >= len(ids) else None
         scores = {ids[index]: float(probabilities[index]) for index in range(len(ids))}
         embedding = output.image_embeds[0].detach().cpu().numpy()
-        return Scores(scores, _unit(embedding), self.name, self.model_id)
+        return Scores(scores, _unit(embedding), self.name, self.model_id, not_supported)
 
     def _ensure(self) -> None:
         if self._model is not None:

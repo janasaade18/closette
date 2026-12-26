@@ -83,7 +83,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(result["subcategory"], "shirt")
         self.assertIsNone(result["models"]["segmenter"])
 
-    def test_no_garment_pixels_abstains_without_calling_a_label(self) -> None:
+    def test_no_garment_pixels_abstains_even_when_the_type_model_is_sure(self) -> None:
         classifier = FakeClassifier({"dress": 0.99})
         pipeline = GarmentPipeline(classifier, FakeSegmenter(None))
         result = pipeline.predict_image(_photo())
@@ -91,7 +91,6 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(result["reason"], "no_garment")
         self.assertIsNone(result["category"])
         self.assertIsNone(result["bbox"])
-        self.assertEqual(classifier.calls, 0)
 
     def test_low_confidence_and_ambiguous_pairs_ask_for_review(self) -> None:
         low = GarmentPipeline(FakeClassifier({"coat": 0.3, "jacket": 0.2}))

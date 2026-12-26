@@ -130,9 +130,13 @@ function feedbackSignal(outfit, events, config) {
   let evidence = false;
   let positive = 0;
   for (const event of events) {
-    const matched = (event.garment_ids ?? []).filter((id) => ids.has(id));
-    if (!matched.length || !event.garment_ids?.length) continue;
-    const coverage = matched.length / event.garment_ids.length;
+    // Outfits are ranked before accessories join them, so an accessory in the
+    // event can't match and must not make the clothes count for less.
+    const extras = new Set(event.accessory_ids ?? []);
+    const clothes = (event.garment_ids ?? []).filter((id) => !extras.has(id) || ids.has(id));
+    const matched = clothes.filter((id) => ids.has(id));
+    if (!matched.length) continue;
+    const coverage = matched.length / clothes.length;
     evidence = true;
     const specific = event.reason && SPECIFIC_DISLIKE_REASONS.has(event.reason.code);
     let delta = -0.15;

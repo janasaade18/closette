@@ -42,7 +42,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json()["ok"])
         taxonomy = self.client.get("/v1/garments/taxonomy")
-        self.assertEqual(taxonomy.json()["version"], 2)
+        self.assertEqual(taxonomy.json()["version"], 3)
         self.assertIn("jeans", taxonomy.json()["labels"])
 
     def test_classify_success_shape(self) -> None:
