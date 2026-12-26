@@ -1,6 +1,14 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsJSON, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import {
+  IsInt,
+  IsJSON,
+  IsOptional,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class SaveGarmentDto {
   @ApiPropertyOptional({
@@ -39,4 +47,12 @@ export class SaveGarmentDto {
   @IsOptional()
   @IsUUID()
   saveId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'photo_id from the garment service. Send it instead of the file, with analysis. Answers 410 when the service no longer has the photo; send the file then.',
+  })
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}$/)
+  photoId?: string;
 }

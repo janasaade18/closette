@@ -50,8 +50,25 @@ SegFormer mask. A badly lit photo returns 422 with `error: "bad_lighting"` and
 the `lighting` scores. `timing_ms` shows where the time went.
 
 The server loads every model when it starts (about 20 s on a laptop CPU), so
-the first photo is as fast as the rest. Set `CLOSETTE_WARMUP=0` to skip that.
+the first photo is as fast as the rest. The first start on a computer with a
+graphics chip (NVIDIA or Apple) takes longer: it tries each model on the chip
+and on the processor, and keeps the faster one if both give the same answer.
+The choice is saved in `weights/devices.json`; delete that file to test again.
+`GET /health` shows the choice, and `CLOSETTE_DEVICE=cpu` (or `cuda`, `mps`)
+sets it by hand. Set `CLOSETTE_WARMUP=0` to skip that.
 `/v1/garments/classify` (type only) and Nest's `/garments/appearance` still work.
+
+Photos are shrunk to 2048 px when they arrive. `photo_id` in the answer stands for
+the photo: the cutout starts right after the answer, and `save-prep` takes the id
+instead of the photo for 30 minutes (404 `photo_expired` after that). The same
+photo sent twice is read once.
+
+**Is it slow?** Run this with a photo straight from a phone. It prints the time of
+every step and the chip each model uses:
+
+```bash
+python speed_check.py photo.jpg
+```
 
 `/v1/garments/product-check` is what Nest calls for every photo a brand uploads.
 It answers `approved`, `rejected` (with reasons) or `review`, and describes the
