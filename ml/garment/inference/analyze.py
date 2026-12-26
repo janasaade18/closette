@@ -74,9 +74,11 @@ def analyze_photo(type_pipeline, photo: Image.Image, *, k: int = 6, include_embe
     result["image_size"] = [rgb.width, rgb.height]
     result["lighting"] = lighting
     result["appearance"] = appearance
+    total_ms = (time.perf_counter() - started) * 1000
     result["timing_ms"] = {
         "type": round(type_ms),
-        "total": round((time.perf_counter() - started) * 1000),
+        "look": round(total_ms - type_ms),
+        "total": round(total_ms),
     }
     return result
 

@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from paths import CLASSIFIER_WEIGHTS, FASHIONCLIP_DIR, require_local_model
+from inference.device import LOADING, running_on
+from paths import CLASSIFIER_WEIGHTS
 from taxonomy import class_names, load_taxonomy, prompts
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -44,6 +45,7 @@ class ZeroShotClassifier:
         self._model = None
         self._processor = None
         self._device = None
+        self._texts = None
         self._prompt_rows = prompts(self.taxonomy)
         self._other_rows = list(self.taxonomy.get("not_supported", {}).items())
 
@@ -51,33 +53,33 @@ class ZeroShotClassifier:
         self._ensure()
         import torch
 
+        from inference.fashionclip import image_vectors
+
         ids = [row[0] for row in self._prompt_rows]
-        texts = [row[1] for row in (*self._prompt_rows, *self._other_rows)]
-        inputs = self._processor(text=texts, images=image, return_tensors="pt", padding=True)
-        inputs = {key: value.to(self._device) for key, value in inputs.items()}
-        with torch.no_grad():
-            output = self._model(**inputs)
-        logits = output.logits_per_image[0].detach().cpu()
+        vector = image_vectors(self._model, self._processor, self._device, [image])
+        with running_on(self._device), torch.no_grad():
+            logits = (vector @ self._texts.T * self._model.logit_scale.exp())[0].detach().cpu()
+        embedding = vector[0].detach().cpu().numpy()
         # The labels' scores are the same as without the extra prompts.
         probabilities = logits[: len(ids)].softmax(dim=-1)
         best = int(logits.argmax())
         not_supported = self._other_rows[best - len(ids)][0] if best >= len(ids) else None
         scores = {ids[index]: float(probabilities[index]) for index in range(len(ids))}
-        embedding = output.image_embeds[0].detach().cpu().numpy()
         return Scores(scores, _unit(embedding), self.name, self.model_id, not_supported)
 
     def _ensure(self) -> None:
-        if self._model is not None:
+        if self._texts is not None:
             return
-        import torch
-        from transformers import CLIPModel, CLIPProcessor
+        from inference.fashionclip import shared, text_vectors
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        folder = require_local_model(FASHIONCLIP_DIR, "FashionCLIP")
-        self._processor = CLIPProcessor.from_pretrained(folder, local_files_only=True)
-        self._model = CLIPModel.from_pretrained(folder, local_files_only=True)
-        self._model.to(self._device)
-        self._model.eval()
+        with LOADING:
+            if self._texts is not None:
+                return
+            self._model, self._processor, self._device = shared()
+            # The descriptions never change, so they are read once and not again
+            # for every photo.
+            texts = [row[1] for row in (*self._prompt_rows, *self._other_rows)]
+            self._texts = text_vectors(self._model, self._processor, self._device, texts)
 
 
 class MobileNetClassifier:

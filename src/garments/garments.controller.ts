@@ -125,9 +125,9 @@ export class GarmentsController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['file'],
       properties: {
         file: { type: 'string', format: 'binary' },
+        photoId: { type: 'string' },
         k: { type: 'string' },
       },
     },
@@ -141,7 +141,7 @@ export class GarmentsController {
   )
   saveGarment(
     @Req() request: { userId: string },
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFile() file: Express.Multer.File | undefined,
     @Body() dto: SaveGarmentDto,
   ) {
     return this.saveGarmentService.save(file, {

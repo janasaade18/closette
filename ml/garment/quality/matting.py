@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from inference.device import LOADING, place, running_on
 from paths import WEIGHTS
 
 VARIANTS = {
@@ -83,6 +84,11 @@ class BiRefNetMatter:
     def _ensure(self) -> None:
         if self._model is not None:
             return
+        with LOADING:
+            if self._model is None:
+                self._load()
+
+    def _load(self) -> None:
         import torch
         from transformers import AutoModelForImageSegmentation
 
@@ -91,25 +97,32 @@ class BiRefNetMatter:
                 f"BiRefNet weights are missing in {self.folder}. Run: python prefetch.py --birefnet"
             )
         torch.set_float32_matmul_precision("high")
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self._dtype = torch.float16 if self._device.type == "cuda" else torch.float32
         model = AutoModelForImageSegmentation.from_pretrained(
             str(self.folder), trust_remote_code=True, local_files_only=True
         )
-        self._model = model.to(self._device, dtype=self._dtype).eval()
+        model = model.to(torch.device("cpu"), dtype=torch.float32).eval()
+        picture = Image.new("RGB", (512, 512), (205, 200, 195))
+        picture.paste((40, 60, 120), (130, 100, 380, 440))
         self._torch = torch
+        self._model, self._device, self._dtype = place(
+            self.model_name,
+            model,
+            lambda candidate, device, dtype: self._run(candidate, device, dtype, picture),
+            half_on_cuda=True,
+        )
+
+    def _run(self, model, device, dtype, rgb: Image.Image) -> np.ndarray:
+        resized = np.asarray(rgb.resize(INPUT_SIZE, Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        normalised = (resized - np.array(MEAN, dtype=np.float32)) / np.array(STD, dtype=np.float32)
+        tensor = self._torch.from_numpy(normalised.transpose(2, 0, 1)).unsqueeze(0)
+        with running_on(device), self._torch.no_grad():
+            return model(tensor.to(device, dtype=dtype))[-1].sigmoid().float().cpu()[0, 0].numpy()
 
     def predict(self, image: Image.Image) -> np.ndarray:
         """Alpha in 0..1 at the image's own size."""
         self._ensure()
-        torch = self._torch
         rgb = image.convert("RGB")
-        resized = np.asarray(rgb.resize(INPUT_SIZE, Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-        normalised = (resized - np.array(MEAN, dtype=np.float32)) / np.array(STD, dtype=np.float32)
-        tensor = torch.from_numpy(normalised.transpose(2, 0, 1)).unsqueeze(0)
-        tensor = tensor.to(self._device, dtype=self._dtype)
-        with torch.no_grad():
-            prediction = self._model(tensor)[-1].sigmoid().float().cpu()[0, 0].numpy()
+        prediction = self._run(self._model, self._device, self._dtype, rgb)
         matte = Image.fromarray((prediction * 255).astype(np.uint8)).resize(rgb.size, Image.Resampling.BILINEAR)
         return np.asarray(matte, dtype=np.float32) / 255.0
 

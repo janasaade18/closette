@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
+from inference.device import LOADING, place, running_on
 from paths import SEGFORMER_DIR, require_local_model
 
 # Checked against the checkpoint id2label before use.
@@ -237,16 +238,15 @@ class SegFormerSegmenter:
 
         working, _scale = _limit_side(image, 1024)
         inputs = self._processor(images=working, return_tensors="pt")
-        inputs = {key: value.to(self._device) for key, value in inputs.items()}
-        with torch.no_grad():
-            logits = self._model(**inputs).logits
+        with running_on(self._device), torch.no_grad():
+            logits = self._model(**{key: value.to(self._device) for key, value in inputs.items()}).logits.cpu()
         upsampled = torch.nn.functional.interpolate(
             logits,
             size=working.size[::-1],
             mode="bilinear",
             align_corners=False,
         )
-        label_map = upsampled.argmax(dim=1)[0].cpu().numpy()
+        label_map = upsampled.argmax(dim=1)[0].numpy()
         if working.size != image.size:
             label_image = Image.fromarray(label_map.astype(np.uint8), mode="L")
             label_image = label_image.resize(image.size, Image.Resampling.NEAREST)
@@ -259,21 +259,38 @@ class SegFormerSegmenter:
     def _ensure(self) -> None:
         if self._model is not None:
             return
+        with LOADING:
+            if self._model is None:
+                self._load()
+
+    def _load(self) -> None:
         import torch
         from transformers import AutoModelForSemanticSegmentation, SegformerImageProcessor
 
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         folder = require_local_model(SEGFORMER_DIR, "SegFormer")
         self._processor = SegformerImageProcessor.from_pretrained(folder, local_files_only=True)
-        self._model = AutoModelForSemanticSegmentation.from_pretrained(folder, local_files_only=True)
-        labels = {int(key): value for key, value in self._model.config.id2label.items()}
+        model = AutoModelForSemanticSegmentation.from_pretrained(folder, local_files_only=True).eval()
+        labels = {int(key): value for key, value in model.config.id2label.items()}
         for index, name in EXPECTED_LABELS.items():
             if labels.get(index) != name:
                 raise RuntimeError(
                     f"SegFormer label {index} is {labels.get(index)!r}, expected {name}"
                 )
-        self._model.to(self._device)
-        self._model.eval()
+        picture = _trial_picture()
+
+        def run(candidate, device, _dtype):
+            inputs = self._processor(images=picture, return_tensors="pt")
+            with torch.no_grad():
+                output = candidate(**{key: value.to(device) for key, value in inputs.items()})
+            return output.logits.float().cpu().numpy()
+
+        self._model, self._device, _ = place(self.name, model, run)
+
+
+def _trial_picture() -> Image.Image:
+    picture = Image.new("RGB", (512, 512), (205, 200, 195))
+    picture.paste((40, 60, 120), (130, 100, 380, 440))
+    return picture
 
 
 def _limit_side(image: Image.Image, max_side: int) -> tuple[Image.Image, float]:

@@ -17,6 +17,7 @@ Design choices:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -305,13 +306,11 @@ def _score(
     if use_patch:
         images.append(patch.convert("RGB"))
 
-    inputs = processor(images=images, return_tensors="pt")
-    inputs = {key: value.to(device) for key, value in inputs.items()}
-    with torch.no_grad():
-        image_features = model.get_image_features(**inputs)
-        if not isinstance(image_features, torch.Tensor):
-            image_features = image_features.pooler_output
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+    from inference.device import running_on
+    from inference.fashionclip import image_vectors
+
+    with running_on(device), torch.no_grad():
+        image_features = image_vectors(model, processor, device, images)
         if use_patch and image_features.shape[0] == 2:
             fused = (1.0 - patch_weight) * image_features[0] + patch_weight * image_features[1]
             fused = fused / fused.norm()
@@ -343,18 +342,13 @@ def _text_embeddings(
     if cached is not None:
         return cached
     import torch
+    from inference.fashionclip import text_vectors
 
     labels: list[str] = []
     vectors = []
     for label, texts in prompt_groups:
-        inputs = processor(text=list(texts), return_tensors="pt", padding=True)
-        inputs = {key: value.to(device) for key, value in inputs.items()}
         with torch.no_grad():
-            features = model.get_text_features(**inputs)
-            if not isinstance(features, torch.Tensor):
-                features = features.pooler_output
-            features = features / features.norm(dim=-1, keepdim=True)
-            mean = features.mean(dim=0)
+            mean = text_vectors(model, processor, device, texts).mean(dim=0)
             mean = mean / mean.norm()
         labels.append(label)
         vectors.append(mean)
@@ -370,6 +364,7 @@ def _text_embeddings(
 
 
 def _load():
+    """The FashionCLIP the type model already loaded, or nothing if it isn't here."""
     global _MODEL, _PROCESSOR, _DEVICE, _UNAVAILABLE
     if _MODEL is not None:
         return _MODEL, _PROCESSOR, _DEVICE
@@ -381,19 +376,13 @@ def _load():
     ):
         _UNAVAILABLE = True
         return None, None, None
+    root = str(FASHIONCLIP_DIR.parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
     try:
-        import torch
-        from transformers import CLIPModel, CLIPProcessor
-    except ImportError:
-        _UNAVAILABLE = True
-        return None, None, None
+        from inference.fashionclip import shared
 
-    try:
-        _DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        _PROCESSOR = CLIPProcessor.from_pretrained(FASHIONCLIP_DIR, local_files_only=True)
-        _MODEL = CLIPModel.from_pretrained(FASHIONCLIP_DIR, local_files_only=True)
-        _MODEL.to(_DEVICE)
-        _MODEL.eval()
+        _MODEL, _PROCESSOR, _DEVICE = shared()
     except Exception:
         _UNAVAILABLE = True
         return None, None, None
