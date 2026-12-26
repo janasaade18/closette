@@ -9,7 +9,7 @@ and fabrics in the same family are reported once.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 from palette import FAMILIES
 
@@ -275,13 +275,29 @@ def _crop_mask(mask: np.ndarray, box: list[float] | None, height: int, width: in
     return mask
 
 
+def _erode(solid: np.ndarray, radius: int) -> np.ndarray:
+    """True where the whole (2 * radius + 1) square around a pixel is True.
+
+    Same result as Pillow's MinFilter. That one gets much slower as the square
+    grows: on a 12-megapixel phone photo it took over 90 seconds. Here the time
+    does not depend on the radius.
+    """
+    result = solid
+    for axis in (0, 1):
+        length = result.shape[axis]
+        holes = np.cumsum(~result, axis=axis, dtype=np.int32)
+        holes = np.insert(holes, 0, 0, axis=axis)
+        index = np.arange(length)
+        high = np.minimum(index + radius + 1, length)
+        low = np.maximum(index - radius, 0)
+        result = np.take(holes, high, axis=axis) == np.take(holes, low, axis=axis)
+    return result
+
+
 def _inner_mask(mask: np.ndarray) -> np.ndarray:
     """Trim the garment's edge, where background color bleeds in."""
     solid = np.asarray(mask) > 0
-    size = max(3, min(solid.shape) // 60 * 2 + 1)
-    trimmed = np.asarray(
-        Image.fromarray(solid.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(size))
-    ) > 0
+    trimmed = _erode(solid, max(1, min(solid.shape) // 60))
     # Thin pieces (straps, belts) would vanish; keep the full mask for those.
     return trimmed if trimmed.sum() >= solid.sum() * 0.5 else solid
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -11,11 +12,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from inference.analyze import BadLighting, analyze_photo, warm_up
+from inference.analyze import BadLighting, warm_up
 from inference.contract import error_body
+from inference.device import chosen
+from inference.photos import PhotoExpired, Photos
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
@@ -57,6 +61,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
     )
     app.state.pipeline = pipeline
     app.state.person_detector = person_detector
+    photos = Photos(lambda: _pipeline(app))
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -65,7 +70,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "model_version": MODEL_VERSION}
+        return {"ok": True, "model_version": MODEL_VERSION, "devices": chosen()}
 
     @app.get("/v1/garments/taxonomy")
     def taxonomy() -> dict:
@@ -98,7 +103,8 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
             detail["lighting"] = lighting
             raise HTTPException(status_code=422, detail=detail)
         try:
-            result = _pipeline(app).predict_image(
+            result = await run_in_threadpool(
+                _pipeline(app).predict_image,
                 photo,
                 include_embedding=include_embedding,
                 include_mask=include_mask,
@@ -127,17 +133,21 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
         image: UploadFile = File(...),
         k: int = Form(6),
     ) -> dict:
-        """Lighting, type, color, pattern and texture in one request."""
+        """Lighting, type, color, pattern and texture in one request.
+
+        `photo_id` in the answer can be sent to save-prep instead of the photo.
+        """
         payload = await image.read(MAX_IMAGE_BYTES + 1)
         try:
-            photo = load_image(payload)
+            photo = await run_in_threadpool(photos.add, payload)
         except InvalidImage as exc:
             raise HTTPException(
                 status_code=HTTP_STATUS.get(exc.code, 400),
                 detail=error_body(exc.code, exc.message),
             ) from exc
         try:
-            result = analyze_photo(_pipeline(app), photo, k=k)
+            # The work goes on if the phone hangs up, so its next try finds it.
+            result = await asyncio.shield(asyncio.wrap_future(photos.analyze(photo, k)))
         except BadLighting as exc:
             detail = error_body("bad_lighting", str(exc))
             detail["lighting"] = exc.lighting
@@ -154,28 +164,38 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
                 detail=error_body("model_error", str(exc)),
             ) from exc
         logger.info(
-            "analyze status=%s subcategory=%s appearance=%s total_ms=%s",
+            "analyze status=%s subcategory=%s appearance=%s timing_ms=%s",
             result["status"],
             result["subcategory"],
             result["appearance"].get("status"),
-            result["timing_ms"]["total"],
+            result["timing_ms"],
         )
         return result
 
     @app.post("/v1/garments/save-prep")
     async def save_prep(
-        image: UploadFile = File(...),
+        image: UploadFile | None = File(None),
+        photo_id: str | None = Form(None),
         known: str | None = Form(None),
         k: int = Form(6),
     ) -> dict:
         """Lighting, garment and closet cutout for /garments/save, from the warm models.
 
-        `known` is the type, color, pattern, texture and box the user confirmed
-        (JSON). With it, only SegFormer and the cutout run.
+        Send `photo_id` from /analyze, or the photo. `known` is the type, color,
+        pattern, texture and box the user confirmed (JSON). With it, only
+        SegFormer and the cutout run, and usually those are done already.
         """
-        payload = await image.read(MAX_IMAGE_BYTES + 1)
         try:
-            photo = load_image(payload)
+            if image is not None:
+                payload = await image.read(MAX_IMAGE_BYTES + 1)
+                photo = await run_in_threadpool(photos.add, payload)
+            else:
+                photo = photos.get(photo_id or "")
+        except PhotoExpired as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=error_body("photo_expired", "Send the photo again."),
+            ) from exc
         except InvalidImage as exc:
             raise HTTPException(
                 status_code=HTTP_STATUS.get(exc.code, 400),
@@ -196,7 +216,10 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
                     detail=error_body("invalid_known", "known must be a JSON object"),
                 )
         try:
-            prepared = prepare_save(_pipeline(app), photo, known=parsed_known, k=k)
+            if parsed_known and parsed_known.get("subcategory"):
+                result = await run_in_threadpool(photos.save_prep, photo, parsed_known)
+            else:
+                result = await run_in_threadpool(_prepare_unknown, _pipeline(app), photo.image, k)
         except ImportError as exc:
             raise HTTPException(
                 status_code=503,
@@ -208,11 +231,6 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
                 status_code=500,
                 detail=error_body("model_error", str(exc)),
             ) from exc
-        result = prepared.payload
-        if prepared.cutout is not None:
-            data, mime = encode_cutout(prepared.cutout)
-            result["cutout_base64"] = base64.b64encode(data).decode("ascii")
-            result["cutout_mime"] = mime
         logger.info(
             "save-prep status=%s known=%s cutout=%s",
             result["status"],
@@ -236,7 +254,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
                 detail=error_body(exc.code, exc.message),
             ) from exc
         try:
-            result = check_product(_pipeline(app), photo, category=category)
+            result = await run_in_threadpool(check_product, _pipeline(app), photo, category=category)
         except (ImportError, SegmenterMissing) as exc:
             raise HTTPException(
                 status_code=503,
@@ -290,7 +308,8 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
         if parsed_classification is None:
             cp_pipeline._TYPE_PIPELINE = _pipeline(app)
 
-        return cp_pipeline.classify_photo(
+        return await run_in_threadpool(
+            cp_pipeline.classify_photo,
             photo,
             parsed_classification,
             k=k if k is not None else 6,
@@ -315,7 +334,8 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
         except ImportError:
             segmenter = None
         try:
-            result = check_person_photo(
+            result = await run_in_threadpool(
+                check_person_photo,
                 photo,
                 detector=app.state.person_detector,
                 segmenter=segmenter,
@@ -354,6 +374,16 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
     return app
 
 
+def _prepare_unknown(pipeline: GarmentPipeline, image, k: int) -> dict:
+    prepared = prepare_save(pipeline, image, k=k)
+    result = prepared.payload
+    if prepared.cutout is not None:
+        data, mime = encode_cutout(prepared.cutout)
+        result["cutout_base64"] = base64.b64encode(data).decode("ascii")
+        result["cutout_mime"] = mime
+    return result
+
+
 def _pipeline(app: FastAPI) -> GarmentPipeline:
     if app.state.pipeline is None:
         try:
@@ -363,4 +393,15 @@ def _pipeline(app: FastAPI) -> GarmentPipeline:
     return app.state.pipeline
 
 
+def _show_log() -> None:
+    """Uvicorn hides our lines by default, and they say where the time went."""
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("garment:  %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+
+
+_show_log()
 app = create_app()

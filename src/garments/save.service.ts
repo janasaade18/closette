@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -178,10 +179,11 @@ export class SaveGarmentService {
     dto: OwnedSave,
     garmentId: string,
   ): Promise<SaveResult> {
-    if (!file?.buffer?.length) {
+    const photo = file?.buffer?.length ? file : null;
+    if (!photo && !(dto.photoId && dto.analysis)) {
       throw new BadRequestException('Upload a garment photo as file');
     }
-    const extension = IMAGE_EXTENSIONS[file.mimetype];
+    const extension = photo ? IMAGE_EXTENSIONS[photo.mimetype] : '.jpg';
     if (!extension) {
       throw new BadRequestException('Photo must be jpeg, png, or webp');
     }
@@ -195,8 +197,18 @@ export class SaveGarmentService {
     const cutoutPath = join(directory, 'cutout.png');
     try {
       const prepared =
-        (await this.prepareWithMlService(file, extension, known, dto.k)) ??
-        (await this.prepareWithPython(file, imagePath, cutoutPath, dto.k));
+        (await this.prepareWithMlService(
+          photo ?? dto.photoId!,
+          extension,
+          known,
+          dto.k,
+        )) ??
+        (await this.prepareWithPython(
+          photo ?? this.askForPhoto(),
+          imagePath,
+          cutoutPath,
+          dto.k,
+        ));
 
       if (
         prepared.status === 'bad_lighting' ||
@@ -234,16 +246,18 @@ export class SaveGarmentService {
       if (this.sameColor(garment.color, prepared.garments[0].color)) {
         garment.color = prepared.garments[0].color;
       }
-      await this.supabase.ensureProfile(dto.profileId);
       const cutoutMime =
         prepared.cutout_mime === 'image/webp' ? 'image/webp' : 'image/png';
       const cutoutExtension = cutoutMime === 'image/webp' ? 'webp' : 'png';
       const storagePath = `${dto.profileId}/${garmentId}.${cutoutExtension}`;
-      const cutoutUrl = await this.supabase.uploadWardrobeCutout(
-        storagePath,
-        cutoutBuffer,
-        cutoutMime,
-      );
+      const [cutoutUrl] = await Promise.all([
+        this.supabase.uploadWardrobeCutout(
+          storagePath,
+          cutoutBuffer,
+          cutoutMime,
+        ),
+        this.supabase.ensureProfile(dto.profileId),
+      ]);
 
       const row = {
         id: garmentId,
@@ -307,9 +321,20 @@ export class SaveGarmentService {
     return known;
   }
 
-  /** Save prep in the warm ML service, or null if it can't be reached. */
+  /** The garment service forgot the photo, so the phone has to send it. */
+  private askForPhoto(): never {
+    throw new GoneException({
+      message: 'Send the photo again.',
+      code: 'photo_expired',
+    });
+  }
+
+  /**
+   * Save prep in the warm ML service, or null if it can't be reached. `photo`
+   * is the upload, or the id of a photo the service has already read.
+   */
   private async prepareWithMlService(
-    file: Express.Multer.File,
+    photo: Express.Multer.File | string,
     extension: string,
     known: KnownGarment | null,
     k?: number,
@@ -321,10 +346,14 @@ export class SaveGarmentService {
     const timer = setTimeout(() => controller.abort(), ML_SERVICE_TIMEOUT_MS);
     try {
       const form = new FormData();
-      const blob = new Blob([new Uint8Array(file.buffer)], {
-        type: file.mimetype || 'image/jpeg',
-      });
-      form.append('image', blob, `photo${extension}`);
+      if (typeof photo === 'string') {
+        form.append('photo_id', photo);
+      } else {
+        const blob = new Blob([new Uint8Array(photo.buffer)], {
+          type: photo.mimetype || 'image/jpeg',
+        });
+        form.append('image', blob, `photo${extension}`);
+      }
       if (known) {
         form.append('known', JSON.stringify(known));
       }
@@ -336,6 +365,9 @@ export class SaveGarmentService {
         body: form,
         signal: controller.signal,
       });
+      if (!response.ok && typeof photo === 'string') {
+        return null; // The caller asks the phone for the photo.
+      }
       if (!response.ok) {
         this.logger.warn(
           `ML service save-prep returned ${response.status}; using the slow Python fallback.`,

@@ -270,4 +270,63 @@ describe('SaveGarmentService', () => {
       }),
     ).rejects.toThrow('analysis.subcategory is required');
   });
+
+  describe('saving by photo id, without a second upload', () => {
+    const photoId = 'a'.repeat(64);
+    const dto = {
+      profileId: '11111111-1111-1111-1111-111111111111',
+      analysis: JSON.stringify({ category: 'tops', subcategory: 'shirt' }),
+      photoId,
+    };
+
+    it('uses the cutout the garment service already made', async () => {
+      const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            status: 'success',
+            lighting: { ok: true },
+            garments: [{ category: 'tops', subcategory: 'shirt' }],
+            cutout_base64: Buffer.from('cutout').toString('base64'),
+            cutout_mime: 'image/webp',
+          }),
+        ),
+      );
+      supabase.uploadWardrobeCutout.mockResolvedValue('https://example/c.webp');
+      supabase.insertGarment.mockResolvedValue({ id: 'g' });
+
+      const result = await service.save(undefined, dto);
+
+      expect(result.status).toBe('saved');
+      const sent = fetchMock.mock.calls[0][1]?.body as FormData;
+      expect(sent.get('photo_id')).toBe(photoId);
+      expect(sent.get('image')).toBeNull();
+      expect(supabase.ensureProfile).toHaveBeenCalled();
+    });
+
+    it('asks for the photo when the service forgot it or is down', async () => {
+      const runPython = jest.spyOn(mlRunner, 'runPython');
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(new Response('{}', { status: 404 }))
+        .mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+      for (let i = 0; i < 2; i += 1) {
+        await expect(service.save(undefined, dto)).rejects.toMatchObject({
+          status: 410,
+          response: { code: 'photo_expired' },
+        });
+      }
+      expect(runPython).not.toHaveBeenCalled();
+      expect(supabase.insertGarment).not.toHaveBeenCalled();
+    });
+
+    it('needs the photo when there is no id, or nothing was confirmed', async () => {
+      await expect(
+        service.save(undefined, { ...dto, photoId: undefined }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        service.save(undefined, { ...dto, analysis: undefined }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+  });
 });

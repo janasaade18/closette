@@ -117,6 +117,29 @@ def _from_known(known: dict, localization) -> dict | None:
     return garment
 
 
+def cutout_kind(garment: dict | None) -> str:
+    """Pieces of the same kind get the same cutout, whatever else the user edits."""
+    if str((garment or {}).get("subcategory") or "") in JEWELRY:
+        return "jewelry"
+    footwear = str((garment or {}).get("category") or "").strip().lower() == "footwear"
+    return "footwear" if footwear else "other"
+
+
+def with_known(prepared: dict, known: dict) -> dict:
+    """A cutout made earlier, with what the user confirmed since."""
+    if prepared.get("status") != "success":
+        return dict(prepared)
+    garment = _from_known(known, None)
+    if garment is None:
+        return dict(prepared)
+    garment["box"] = garment["box"] or prepared["garments"][0].get("box")
+    return {
+        **prepared,
+        "garments": [garment],
+        "type_model_version": known.get("type_model_version") or prepared.get("type_model_version"),
+    }
+
+
 def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None, k: int = 6) -> SavePrep:
     image = image.convert("RGB")
     lighting = score_lighting(image)
@@ -158,7 +181,8 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
             )
         garment = cp._describe(image, cp._item_from_type(typed), k)
 
-    if str(garment.get("subcategory") or "") in JEWELRY:
+    kind = cutout_kind(garment)
+    if kind == "jewelry":
         # SegFormer has no jewelry label. Whatever it called one earring would
         # make the cutout drop the other, so the matte decides alone.
         localization = None
@@ -172,7 +196,7 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
         label_map=label_map,
         garment_core=core,
         box=garment.get("box"),
-        footwear=str(garment.get("category") or "").strip().lower() == "footwear",
+        footwear=kind == "footwear",
     )
     return SavePrep(
         {
