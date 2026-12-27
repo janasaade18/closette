@@ -25,10 +25,18 @@ python prefetch.py --birefnet          # BiRefNet_lite, fine on a laptop CPU
 python prefetch.py --birefnet --full   # full BiRefNet, for a GPU; then set CLOSETTE_BIREFNET=full
 ```
 
-If you skip this, the first saved piece downloads it automatically (about a
-minute). With no network and no weights, saving falls back to the old SegFormer
-cutout and logs a WARNING; the save response then has
-`"cutout_method": "segformer-legacy"`.
+If you skip this, it downloads in the background when the service starts (about
+180 MB). Until it is ready, cutouts use a backup, SegFormer's own outline, and
+the save response has `"cutout_method": "segformer-outline"`.
+
+To see whether BiRefNet really runs, and why not if it doesn't:
+
+```bash
+python check_cutout.py                 # says OK or PROBLEM, and what to do
+python check_cutout.py photo.jpg       # also writes photo_cutout.png
+```
+
+`GET /health` shows the same in `cutout` and `problem`.
 
 Detector training also needs `ultralytics`. It is not required to run the API.
 
@@ -127,11 +135,17 @@ therefore uses two models (`quality/garment_cutout.py`):
    colour-palette band and a guided filter, so arms and the face are removed.
 3. **Edge colours are cleaned** (`estimate_foreground`, Forte & Pitie 2021)
    instead of blurring, so there is no halo of the old background.
-4. **Retake tips** come back as `cutout_warnings`: `cut_off` (garment touches
+4. **A lone shoe is not named by SegFormer.** It learned from people, so it can
+   call two sandals "top" and "bag" with a speck of "shoe". When nobody wears
+   the item, everything SegFormer sees that isn't background counts.
+5. **Scraps are never saved.** When BiRefNet can't run or loses the garment,
+   `quality/outline.py` cuts along SegFormer's outline. If only scraps are left,
+   save-prep answers `bad_cutout` and the app asks for another photo.
+6. **Retake tips** come back as `cutout_warnings`: `cut_off` (garment touches
    the photo edge), `busy_background` (uncertain edges), `worn`.
 
 `cutout_method` in the response says which path ran (`birefnet-lite`,
-`birefnet-full` or `segformer-legacy`).
+`birefnet-full` or `segformer-outline`).
 
 To compare old and new cutouts on the test photos:
 
@@ -151,7 +165,7 @@ Apply `supabase/migrations/20261107_garments_wardrobe.sql` and create the `wardr
 | --- | --- |
 | `success` | Score is at least 0.35, the runner-up is not a known lookalike, and the mask agrees |
 | `review` | Show the guess and ask the user. `reason` is `low_confidence`, `ambiguous_pair`, or `localization_disagrees` |
-| `unclear` | No garment region, or the score is under 0.20. Category and box are null |
+| `unclear` | No garment region, not clothing at all (`not_clothing`), or the score is under 0.20. Category and box are null |
 | `error` | Bad file or a model failure. HTTP 400, 413, 415, 500, or 503 |
 
 `bbox` is `[x_min, y_min, x_max, y_max]` in the original photo. The origin is the top-left, and the max edges are exclusive. `bbox` and `mask` are null when segmentation did not run or found nothing. They are never filled in with a guess.

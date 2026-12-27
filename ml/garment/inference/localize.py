@@ -96,12 +96,56 @@ class Localization:
     groups: set[str] | None
     # Full-resolution SegFormer labels, used by the cutout to spot a person.
     label_map: np.ndarray | None = None
+    # How sure SegFormer is that each spot is not background (0..1, coarse grid).
+    foreground: np.ndarray | None = None
 
     def core_mask(self) -> np.ndarray | None:
         """The garment class alone, without the arm/leg labels kept for sleeves."""
         if self.label_map is None:
             return None
         return np.isin(self.label_map, _ids_for(self.coarse_label))
+
+
+# On clothes SegFormer draws a solid shape: over 128 test photos the unsure area
+# is 0.02 to 0.86 times the shape. On a screen, a cat or a cup it draws a faint
+# smear and the unsure area is larger than the shape.
+FAINT = 1.0
+
+
+def is_faint(foreground: np.ndarray | None) -> bool:
+    """True when SegFormer sees only a smear, so probably no garment."""
+    if foreground is None:
+        return False
+    solid = int((foreground >= 0.5).sum())
+    unsure = int(((foreground > 0.2) & (foreground < 0.8)).sum())
+    return solid == 0 or unsure > FAINT * solid
+
+
+def lone_item_mask(label_map: np.ndarray, *, footwear: bool = False) -> np.ndarray:
+    """Everything SegFormer sees that isn't background, for an item nobody wears.
+
+    SegFormer learned from people, so it names a lone shoe badly: red sandals
+    came back as "top" and "bag" with a speck of "shoe". Its outline is right,
+    only the names are wrong. When some other object is in the photo and one
+    object really is labelled as a shoe, only the labelled one counts.
+    """
+    from quality.compose import _small_grid, label_components, resize_mask
+
+    item = label_map > 0
+    if not footwear or not item.any():
+        return item
+    size = label_map.shape[::-1]
+    grid = _small_grid(label_map.shape)
+    small = resize_mask(item, grid)
+    shoes = resize_mask(np.isin(label_map, _ids_for("Left-shoe")), grid)
+    labels, count = label_components(small)
+    areas = np.bincount(labels.ravel(), minlength=count + 1)
+    shoe_areas = np.bincount(labels[shoes].ravel(), minlength=count + 1)
+    mostly_shoe = (shoe_areas >= 0.5 * np.maximum(areas, 1)) & (areas >= 0.002 * small.size)
+    mostly_shoe[0] = False
+    if not mostly_shoe.any():
+        return item
+    return item & resize_mask(mostly_shoe[labels], size)
 
 
 def localization_from_label_map(
@@ -254,7 +298,10 @@ class SegFormerSegmenter:
         from taxonomy import load_taxonomy
 
         minimum = float(load_taxonomy()["policy"]["min_garment_area_ratio"])
-        return localization_from_label_map(label_map, min_area_ratio=minimum)
+        localization = localization_from_label_map(label_map, min_area_ratio=minimum)
+        if localization is not None:
+            localization.foreground = 1.0 - logits.float().softmax(dim=1)[0, 0].numpy()
+        return localization
 
     def _ensure(self) -> None:
         if self._model is not None:

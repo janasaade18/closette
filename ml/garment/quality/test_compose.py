@@ -8,7 +8,8 @@ import numpy as np
 from PIL import Image
 
 from quality import compose
-from quality.garment_cutout import build_cutout, compose_cutout
+from inference.localize import lone_item_mask
+from quality.garment_cutout import CutoutFailed, build_cutout, compose_cutout
 
 RED = np.array([0.85, 0.10, 0.10], dtype=np.float32)
 BLUE = np.array([0.10, 0.20, 0.90], dtype=np.float32)
@@ -41,6 +42,9 @@ class FakeMatter:
     def __init__(self, matte):
         self.matte = matte
 
+    def ready(self):
+        return True
+
     def predict(self, image):
         resized = Image.fromarray((self.matte * 255).astype(np.uint8)).resize(image.size, Image.Resampling.BILINEAR)
         return np.asarray(resized, dtype=np.float32) / 255.0
@@ -51,19 +55,8 @@ class MissingMatter:
     model_name = "birefnet-missing"
     folder = "nowhere"
 
-
-class DownloadingMatter(FakeMatter):
-    """Weights missing at first, then fetched by try_download."""
-
-    def __init__(self, matte):
-        super().__init__(matte)
-        self.available = False
-        self.downloads = 0
-
-    def try_download(self):
-        self.downloads += 1
-        self.available = True
-        return True
+    def ready(self):
+        return False
 
 
 class FilterTests(unittest.TestCase):
@@ -211,21 +204,82 @@ class CutoutTests(unittest.TestCase):
         self.assertEqual(result.image.mode, "RGBA")
         self.assertLess(result.image.size[0], 120)  # cropped to the garment
 
-    def test_build_cutout_downloads_missing_weights_first(self):
-        shape = (120, 120)
-        matte = soft_square(shape, 20, 20, 100, 100)
-        matter = DownloadingMatter(matte)
-        result = build_cutout(to_image(composite(matte)), garment_mask=matte > 0.5, label_map=None, matter=matter)
-        self.assertEqual(matter.downloads, 1)
-        self.assertEqual(result.method, "birefnet-fake")
-
-    def test_build_cutout_falls_back_without_weights(self):
-        image = Image.new("RGB", (40, 40), (200, 30, 30))
-        mask = np.zeros((40, 40), dtype=bool)
-        mask[10:30, 10:30] = True
+    def test_without_birefnet_the_outline_is_clean(self):
+        shape = (240, 240)
+        matte = soft_square(shape, 60, 60, 180, 180)
+        image = to_image(composite(matte))
+        mask = matte > 0.5
         result = build_cutout(image, garment_mask=mask, label_map=None, matter=MissingMatter())
-        self.assertEqual(result.method, "segformer-legacy")
-        self.assertEqual(result.warnings, [])
+        self.assertEqual(result.method, "segformer-outline")
+        alpha = np.asarray(result.image)[..., 3]
+        # The old backup spread a blurry halo this wide around the garment.
+        halo = ((alpha > 12) & (alpha < 243)).sum() / (alpha >= 243).sum()
+        self.assertLess(halo, 0.10)
+        self.assertGreater(result.image.size[0], 115)
+        self.assertLess(result.image.size[0], 145)
+
+    def test_scraps_are_never_saved(self):
+        image = Image.new("RGB", (200, 200), (120, 120, 120))
+        smear = np.zeros((50, 50), dtype=np.float32)
+        smear[10:40, 10:40] = 0.45
+        smear[20:24, 20:24] = 0.6
+        with self.assertRaises(CutoutFailed):
+            build_cutout(image, garment_mask=None, label_map=None, foreground=smear, matter=MissingMatter())
+
+    def test_birefnet_that_lost_the_garment_is_not_trusted(self):
+        shape = (200, 200)
+        garment = soft_square(shape, 40, 40, 160, 160)
+        speck = soft_square(shape, 40, 40, 60, 60)
+        result = build_cutout(
+            to_image(composite(garment)), garment_mask=garment > 0.5, label_map=None, matter=FakeMatter(speck)
+        )
+        self.assertEqual(result.method, "segformer-outline")
+
+
+class RedSandalsTests(unittest.TestCase):
+    """SegFormer read two red sandals as "top" and "bag" with a speck of "shoe"."""
+
+    SHAPE = (300, 300)
+
+    def setUp(self):
+        self.left = soft_square(self.SHAPE, 40, 40, 260, 140)
+        self.right = soft_square(self.SHAPE, 40, 160, 260, 260)
+        self.both = np.clip(self.left + self.right, 0, 1)
+        self.photo = to_image(composite(self.both))
+        self.labels = np.zeros(self.SHAPE, dtype=np.uint8)
+        self.labels[self.both >= 0.5] = 4  # Upper-clothes: the insoles
+        self.labels[180:260][self.both[180:260] >= 0.5] = 16  # Bag: the red straps
+        self.labels[230:245, 160:180] = 9  # Left-shoe, a speck
+
+    def share(self, mask, shoe):
+        return float(mask[shoe >= 0.5].mean())
+
+    def test_the_speck_is_not_the_pair(self):
+        mask = lone_item_mask(self.labels, footwear=True)
+        self.assertGreater(self.share(mask, self.left), 0.99)
+        self.assertGreater(self.share(mask, self.right), 0.99)
+
+    def test_a_labelled_shoe_wins_over_other_clothes(self):
+        labels = np.zeros(self.SHAPE, dtype=np.uint8)
+        labels[self.left >= 0.5] = 9
+        labels[self.right >= 0.5] = 4  # a shirt next to the shoe
+        mask = lone_item_mask(labels, footwear=True)
+        self.assertGreater(self.share(mask, self.left), 0.99)
+        self.assertLess(self.share(mask, self.right), 0.01)
+
+    def test_both_shoes_are_cut_out_with_and_without_birefnet(self):
+        for matter in (MissingMatter(), FakeMatter(self.both)):
+            result = build_cutout(
+                self.photo,
+                garment_mask=self.labels == 4,
+                label_map=self.labels,
+                garment_core=self.labels == 4,
+                foreground=self.both,
+                matter=matter,
+                footwear=True,
+            )
+            solid = np.asarray(result.image)[..., 3] >= 128
+            self.assertAlmostEqual(int(solid.sum()) / float(self.both.sum()), 1.0, delta=0.05)
 
 
 class PairTests(unittest.TestCase):

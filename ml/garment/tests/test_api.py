@@ -41,6 +41,7 @@ class ApiTest(unittest.TestCase):
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json()["ok"])
+        self.assertIn("cutout", health.json())
         taxonomy = self.client.get("/v1/garments/taxonomy")
         self.assertEqual(taxonomy.json()["version"], 3)
         self.assertIn("jeans", taxonomy.json()["labels"])

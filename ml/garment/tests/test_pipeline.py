@@ -287,5 +287,50 @@ class PolicyTest(unittest.TestCase):
         self.assertLess(policy["abstain_below"], 1)
 
 
+class NotClothingTest(unittest.TestCase):
+    """A photo of a laptop screen came back as "Light grey boots, 29% sure"."""
+
+    def predict(self, score, *, smear=False, share=0.0, full_share=None):
+        localization = _mask(4)
+        foreground = np.zeros((40, 40), dtype=np.float32)
+        foreground[8:32, 8:32] = 0.45 if smear else 0.98
+        foreground[18:22, 18:22] = 0.6 if smear else 0.98
+        localization.foreground = foreground
+
+        class Classifier(FakeClassifier):
+            def predict(self, image):
+                full = image.size == (80, 100)
+                value = full_share if full and full_share is not None else share
+                return Scores({"boots": score, "sandals": 0.1}, None, self.name, self.model_id, None, value)
+
+        return GarmentPipeline(Classifier({}), FakeSegmenter(localization)).predict_image(_photo())
+
+    def test_a_smear_with_a_weak_name_is_refused(self):
+        result = self.predict(0.29, smear=True)
+        self.assertEqual((result["status"], result["reason"]), ("unclear", "not_clothing"))
+        self.assertIsNone(result["subcategory"])
+        self.assertIsNone(result["bbox"])
+
+    def test_a_piece_the_model_knows_is_never_refused(self):
+        self.assertEqual(self.predict(0.7, smear=True, share=0.9)["subcategory"], "boots")
+
+    def test_a_solid_shape_with_a_weak_name_only_asks(self):
+        result = self.predict(0.29)
+        self.assertEqual((result["status"], result["subcategory"]), ("review", "boots"))
+
+    def test_an_everyday_thing_is_refused_when_crop_and_photo_agree(self):
+        self.assertEqual(self.predict(0.4, share=0.8)["reason"], "not_clothing")
+        self.assertEqual(self.predict(0.4, share=0.8, full_share=0.1)["subcategory"], "boots")
+
+    def test_the_box_covers_the_whole_shoe(self):
+        labels = np.zeros((100, 80), dtype=np.uint8)
+        labels[20:50, 10:70] = 4
+        labels[50:90, 10:70] = 16
+        labels[80:84, 10:14] = 9
+        found = localization_from_label_map(labels, min_area_ratio=0.01)
+        result = GarmentPipeline(FakeClassifier({"sandals": 0.55}), FakeSegmenter(found)).predict_image(_photo())
+        self.assertEqual(result["bbox"], [10, 20, 70, 90])
+
+
 if __name__ == "__main__":
     unittest.main()
