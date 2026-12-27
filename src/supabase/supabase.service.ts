@@ -118,6 +118,7 @@ export class SupabaseService {
       .select('*')
       .eq('id', id)
       .eq('profile_id', profileId)
+      .is('trashed_at', null)
       .maybeSingle<Record<string, unknown>>();
 
     if (error) {
@@ -136,6 +137,7 @@ export class SupabaseService {
       .update(fields)
       .eq('id', id)
       .eq('profile_id', profileId)
+      .is('trashed_at', null)
       .select()
       .single<Record<string, unknown>>();
 
@@ -177,6 +179,7 @@ export class SupabaseService {
       .from('garments')
       .select('*')
       .eq('profile_id', profileId)
+      .is('trashed_at', null)
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -191,6 +194,7 @@ export class SupabaseService {
       .select('id, cutout_path')
       .eq('id', garmentId)
       .eq('profile_id', profileId)
+      .is('trashed_at', null)
       .maybeSingle();
 
     if (loadError) {
@@ -212,7 +216,8 @@ export class SupabaseService {
       .from('garments')
       .delete()
       .eq('id', garmentId)
-      .eq('profile_id', profileId);
+      .eq('profile_id', profileId)
+      .is('trashed_at', null);
 
     if (error) {
       throw this.failure('Failed to delete garment', error.message);

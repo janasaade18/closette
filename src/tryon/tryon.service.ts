@@ -671,6 +671,7 @@ export class TryOnService implements OnModuleInit {
         .from('garments')
         .select('id, category, subcategory, cutout_path, cutout_url')
         .eq('profile_id', userId)
+        .is('trashed_at', null)
         .in('id', closetIds);
       if (error) {
         throw new InternalServerErrorException(error.message);
