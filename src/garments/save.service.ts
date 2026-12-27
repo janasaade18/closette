@@ -30,6 +30,8 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 type PreparePayload = {
   status: string;
   reason?: string | null;
+  /** What to tell the user when the photo is refused. */
+  message?: string;
   lighting?: {
     ok: boolean;
     score: number;
@@ -55,12 +57,18 @@ type PreparePayload = {
   cutout_png_base64?: string;
   /** image/webp or image/png; missing means PNG. */
   cutout_mime?: string;
-  /** birefnet-lite | birefnet-full | segformer-legacy */
+  /** birefnet-lite | birefnet-full | segformer-outline */
   cutout_method?: string;
   /** Retake tips: cut_off, busy_background, worn. */
   cutout_warnings?: string[];
   model_version?: string;
   type_model_version?: string;
+};
+
+const REFUSED: Record<string, string | undefined> = {
+  not_clothing:
+    'This doesn’t look like clothing. Photograph one piece, laid flat or on a hanger.',
+  not_supported: 'Closette doesn’t add rings. Necklaces and earrings work.',
 };
 
 type SaveResult = {
@@ -225,7 +233,11 @@ export class SaveGarmentService {
       }
       if (prepared.status !== 'success' || !prepared.garments?.length) {
         throw new UnprocessableEntityException({
-          message: prepared.reason || 'No garment found to save',
+          message:
+            prepared.message ??
+            REFUSED[prepared.reason ?? ''] ??
+            'No clear garment was found in this photo. Take it again.',
+          code: prepared.reason ?? prepared.status,
           status: prepared.status,
           lighting: prepared.lighting,
         });
@@ -277,9 +289,9 @@ export class SaveGarmentService {
       };
 
       const saved = await this.supabase.insertGarment(row);
-      if (prepared.cutout_method === 'segformer-legacy') {
+      if (prepared.cutout_method === 'segformer-outline') {
         this.logger.warn(
-          'Cutout used the OLD SegFormer path because BiRefNet is unavailable. Run `python prefetch.py --birefnet` in ml/garment.',
+          'Cutout used the backup because BiRefNet is not running. `python check_cutout.py` in ml/garment says why.',
         );
       }
       return {

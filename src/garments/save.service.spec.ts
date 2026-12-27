@@ -62,6 +62,31 @@ describe('SaveGarmentService', () => {
     expect(supabase.insertGarment).not.toHaveBeenCalled();
   });
 
+  it('says how to retake a photo that could not be cut out, and saves nothing', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'bad_cutout',
+          reason: 'bad_cutout',
+          message: 'Lay it alone on a plain surface.',
+          garments: [],
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(
+      service.save(file, { profileId: '11111111-1111-1111-1111-111111111111' }),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'bad_cutout',
+        message: 'Lay it alone on a plain surface.',
+      },
+    });
+    expect(supabase.uploadWardrobeCutout).not.toHaveBeenCalled();
+    expect(supabase.insertGarment).not.toHaveBeenCalled();
+  });
+
   it('rejects bad lighting before profile, upload, or insert', async () => {
     jest.spyOn(mlRunner, 'runPython').mockResolvedValue(
       JSON.stringify({

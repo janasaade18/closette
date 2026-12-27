@@ -13,8 +13,11 @@ Worn garments (a face, or hair with arms or legs, in the photo):
     the photo's edges, cuts the garment from the person.
 
 Edge colours are decontaminated instead of blurred, so there is no halo of the
-old background. If BiRefNet's weights are missing, the old SegFormer cutout
-(quality.cutout) is used so saving never breaks.
+old background.
+
+While BiRefNet is downloading or can't run, SegFormer's own outline of the item
+is used instead (quality.outline). A cutout that is only scraps is never saved:
+CutoutFailed asks for another photo.
 """
 
 from __future__ import annotations
@@ -24,13 +27,23 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image
 
+from inference.localize import is_faint, lone_item_mask
 from quality import compose
-from quality.cutout import crop_to_alpha, rgba_cutout
+from quality.cutout import crop_to_alpha
 from quality.matting import BiRefNetMatter, log, shared_matter
+from quality.outline import foreground_from_mask, outline_matte
 
 MAX_SIDE = 2048
 CROP_PADDING = 0.06
 SHOE_IDS = (9, 10)  # SegFormer's Left-shoe and Right-shoe
+OUTLINE = "segformer-outline"
+# A matte much smaller than what SegFormer sees has lost most of the item.
+MIN_SHARE_OF_ITEM = 0.25
+MIN_SHARE_OF_PHOTO = 0.002
+
+
+class CutoutFailed(Exception):
+    """The item couldn't be separated from the photo."""
 
 
 @dataclass
@@ -118,12 +131,13 @@ def add_missed_shoe(matter, image: Image.Image, matte: np.ndarray, shoes: np.nda
 
 
 def shoe_mask(label_map: np.ndarray | None, fallback: np.ndarray | None) -> np.ndarray | None:
-    """Both shoe classes, or the largest garment class when no shoe was labelled."""
-    if label_map is not None:
+    """Where the shoes are: SegFormer's shoe labels on a person, else the whole lone item."""
+    if label_map is None or not label_map.any():
+        return fallback
+    if compose.looks_worn(label_map, footwear=True):
         shoes = np.isin(label_map, SHOE_IDS)
-        if shoes.any():
-            return shoes
-    return fallback
+        return shoes if shoes.any() else fallback
+    return lone_item_mask(label_map, footwear=True)
 
 
 def build_cutout(
@@ -132,44 +146,63 @@ def build_cutout(
     garment_mask: np.ndarray | None,
     label_map: np.ndarray | None,
     garment_core: np.ndarray | None = None,
-    box: list[float] | None = None,
+    foreground: np.ndarray | None = None,
     matter: BiRefNetMatter | None = None,
     footwear: bool = False,
 ) -> CutoutResult:
-    """The cutout saved to the closet, cropped to the garment with a little padding."""
+    """The cutout saved to the closet, cropped to the garment with a little padding.
+
+    `foreground` is SegFormer's "not background" map (Localization.foreground).
+    Raises CutoutFailed instead of returning scraps.
+    """
     if footwear:
         garment_mask = shoe_mask(label_map, garment_mask)
         garment_core = garment_mask
+    working = limit_side(image.convert("RGB"))
     matter = matter or shared_matter()
-    try_download = getattr(matter, "try_download", None)
-    ready = matter.available or bool(try_download and try_download())
-    if ready:
+
+    def finish(matte: np.ndarray, method: str) -> CutoutResult | None:
+        rgba, warnings = compose_cutout(working, matte, garment_mask, label_map, garment_core, footwear=footwear)
+        if "no_garment" in warnings or _is_scraps(rgba, garment_mask, worn="worn" in warnings):
+            return None
+        return CutoutResult(crop_to_alpha(rgba, pad_ratio=CROP_PADDING), method, warnings)
+
+    if matter.ready():
         try:
-            working = limit_side(image.convert("RGB"))
             matte = matter.predict(working)
             if footwear and garment_mask is not None:
                 shoes = compose.resize_mask(garment_mask.astype(bool), working.size)
                 matte = add_missed_shoe(matter, working, matte, shoes)
-            rgba, warnings = compose_cutout(
-                working, matte, garment_mask, label_map, garment_core, footwear=footwear
-            )
-            if "no_garment" not in warnings:
-                return CutoutResult(
-                    image=crop_to_alpha(rgba, pad_ratio=CROP_PADDING),
-                    method=matter.model_name,
-                    warnings=warnings,
-                )
-            log("BiRefNet found no garment; using the SegFormer cutout.")
+            result = finish(matte, matter.model_name)
+            if result is not None:
+                return result
+            log("BiRefNet lost most of the garment; using SegFormer's outline.")
         except Exception as error:  # noqa: BLE001 - never fail a save over the matte
-            log(f"BiRefNet cutout failed, using the SegFormer cutout: {error}")
-    else:
-        log(
-            f"WARNING: BiRefNet weights not found in {matter.folder}; using the OLD SegFormer cutout. "
-            "Run `python prefetch.py --birefnet` in ml/garment."
-        )
+            log(f"BiRefNet failed, using SegFormer's outline: {error}")
 
-    return CutoutResult(
-        image=rgba_cutout(image, garment_mask, box=box),
-        method="segformer-legacy",
-        warnings=[],
-    )
+    if foreground is not None and is_faint(foreground):
+        raise CutoutFailed("SegFormer sees no clear item in this photo.")
+    if foreground is None:
+        mask = garment_mask if garment_mask is not None else _plain_mask(working)
+        if mask is None:
+            raise CutoutFailed("Nothing says where the item is.")
+        foreground = foreground_from_mask(compose.resize_mask(mask.astype(bool), working.size))
+    result = finish(outline_matte(working, foreground), OUTLINE)
+    if result is None:
+        raise CutoutFailed("Only scraps of the item were left.")
+    return result
+
+
+def _plain_mask(image: Image.Image) -> np.ndarray | None:
+    from inference.plain_item import find_plain_item
+
+    found = find_plain_item(image)
+    return None if found is None else found.mask
+
+
+def _is_scraps(rgba: Image.Image, garment_mask: np.ndarray | None, *, worn: bool) -> bool:
+    kept = float((np.asarray(rgba)[..., 3] >= 128).mean())
+    if kept < MIN_SHARE_OF_PHOTO:
+        return True
+    # On a person the mask also covers arms and legs, which are cut on purpose.
+    return garment_mask is not None and not worn and kept < MIN_SHARE_OF_ITEM * float(garment_mask.astype(bool).mean())

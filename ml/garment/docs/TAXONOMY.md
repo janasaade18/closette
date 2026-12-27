@@ -49,4 +49,6 @@ Each label has a one-sentence definition and a FashionCLIP prompt in `taxonomy.j
 
 **Hat vs hood.** A hood sewn onto a hoodie is part of the hoodie, not a hat.
 
+**Not clothing.** A photo is refused with reason `not_clothing` only when the best label scores under 0.50 and one of these is true: SegFormer sees a faint smear instead of a solid shape (its unsure area is larger than the shape), or the `not_clothing` prompts in `taxonomy.json` (a screen, food, a pet) take over half of the score on both the crop and the full photo. On 128 clothing photos the smear rule fires for one, a scarf that fills the frame. On 39 photos of other things, 28 are caught by it or have no garment region. The `not_clothing` prompts have not been measured yet.
+
 The abstention list in `labels.*.ambiguous_with` is symmetric. When the top two scores are one of these pairs and are within 0.08, the API returns `review` instead of `success`.

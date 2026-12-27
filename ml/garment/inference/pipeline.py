@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 
+import numpy as np
 from PIL import Image
 
 from inference.classify import Scores, build_classifier
 from inference.contract import classification_body
-from inference.localize import SegFormerSegmenter, padded_box
+from inference.localize import Localization, SegFormerSegmenter, is_faint, lone_item_mask, padded_box
 from inference.plain_item import find_plain_item
 from taxonomy import is_ambiguous, load_taxonomy, type_to_group
 
@@ -22,6 +24,10 @@ logger = logging.getLogger("closette.garment")
 PLAIN_ITEM_CATEGORIES = {"accessories", "footwear"}
 # Needed to name an item on a background that hides where it is.
 WHOLE_PHOTO_SCORE = 0.5
+# Above this the type model knows the piece, and nothing is refused.
+KNOWN_PIECE_SCORE = 0.5
+# Share of the score that goes to a screen, food, a pet and so on.
+NOT_CLOTHING_SHARE = 0.5
 
 
 class ModelError(Exception):
@@ -66,14 +72,10 @@ class GarmentPipeline:
             crop = image.crop(padded_box(localization.bbox, image.width, image.height))
             coarse_groups = localization.groups
             coarse_label = localization.coarse_label
-            if include_mask:
-                from inference.localize import encode_rle
-
-                mask = encode_rle(localization.mask)
         if crop.width < 1 or crop.height < 1:
             crop = image
             bbox = None
-            mask = None
+            localization = None
             coarse_groups = None
             coarse_label = None
 
@@ -86,6 +88,8 @@ class GarmentPipeline:
         elapsed = (time.perf_counter() - started) * 1000
         if scores.not_supported and category == "accessories":
             return self._blank("not_supported", segmenter_name, elapsed)
+        if self._not_clothing(image, crop, scores, localization):
+            return self._blank("not_clothing", segmenter_name, elapsed)
         # Only something SegFormer can miss counts, or any object on a table
         # would become a t-shirt. Without a box the model has to be surer.
         if unseen and category not in PLAIN_ITEM_CATEGORIES:
@@ -98,6 +102,16 @@ class GarmentPipeline:
             scores = self._resolve_skirt_dress(image, scores, coarse_label, coarse_groups or set())
             scores = self._resolve_pants_as_jumpsuit(image, scores, coarse_label)
             scores = self._resolve_hidden_sleeves(image, scores)
+
+        if localization is not None:
+            whole = _whole_lone_item(localization, self._category_of(scores))
+            if whole is not None:
+                localization = whole
+                bbox = [int(value) for value in whole.bbox]
+            if include_mask:
+                from inference.localize import encode_rle
+
+                mask = encode_rle(localization.mask)
 
         result = self._decide(
             scores,
@@ -112,6 +126,20 @@ class GarmentPipeline:
             # The box is the whole photo, so the color may be the table's.
             result.update(status="review", reason="low_confidence")
         return result
+
+    def _not_clothing(self, image, crop, scores: Scores, localization) -> bool:
+        """A laptop, a cat or a cup. Without this they were called boots."""
+        if self._top(scores)[1] >= KNOWN_PIECE_SCORE:
+            return False
+        if localization is not None and is_faint(localization.foreground):
+            return True
+        if scores.not_clothing < NOT_CLOTHING_SHARE:
+            return False
+        if crop is image:
+            return True
+        # The crop can hide what the photo shows, so both have to agree.
+        full = self._full_scores(image)
+        return full is not None and full.not_clothing >= NOT_CLOTHING_SHARE
 
     def _localize(self, image: Image.Image):
         """Return the localization and whether the segmenter actually ran."""
@@ -361,6 +389,31 @@ class GarmentPipeline:
                 "embedding_dim": None,
             },
         )
+
+
+def _whole_lone_item(localization: Localization, category: str | None) -> Localization | None:
+    """The full shoe or bag, when nobody wears it. None when the box is fine as it is.
+
+    The box and the color used to come from the one part SegFormer called a
+    "top": the dark insoles of red sandals.
+    """
+    from quality.compose import looks_worn
+
+    labels = localization.label_map
+    if category not in PLAIN_ITEM_CATEGORIES or labels is None:
+        return None
+    footwear = category == "footwear"
+    if looks_worn(labels, footwear=footwear):
+        return None
+    mask = lone_item_mask(labels, footwear=footwear)
+    ys, xs = np.nonzero(mask)
+    if ys.size == 0:
+        return None
+    return replace(
+        localization,
+        bbox=(int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1),
+        mask=mask,
+    )
 
 
 def _models(scores: Scores, segmenter_name: str | None, taxonomy_version: int) -> dict:

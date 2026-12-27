@@ -23,6 +23,7 @@ from inference.photos import PhotoExpired, Photos
 from inference.pipeline import GarmentPipeline, ModelError, build_default_pipeline
 from inference.validate import MAX_IMAGE_BYTES, InvalidImage, load_image
 from quality.lighting import score_lighting
+from quality.matting import shared_matter
 from quality.person_photo import check_person_photo
 from quality.product_check import SegmenterMissing, check_product
 from quality.save_prep import encode_cutout, prepare_save
@@ -70,7 +71,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "model_version": MODEL_VERSION, "devices": chosen()}
+        return {"ok": True, "model_version": MODEL_VERSION, "devices": chosen(), **shared_matter().status()}
 
     @app.get("/v1/garments/taxonomy")
     def taxonomy() -> dict:

@@ -92,12 +92,11 @@ def warm_up(type_pipeline) -> None:
     box = [64.0, 48.0, 192.0, 224.0]
     cp.classify_pattern(canvas, box=box)
     cp.classify_texture(canvas, box=box)
-    # The closet cutout model, so the first save is fast too (downloads it if missing).
+    # The closet cutout model, so the first save is fast too. If it is missing it
+    # downloads in the background, so a slow connection doesn't hold up the start.
     from quality.matting import shared_matter
 
-    matter = shared_matter()
-    if matter.available or matter.try_download():
-        matter.predict(canvas)
+    shared_matter().warm_up()
     # Full-body person detector for See it on me (/v1/person/check).
     from quality.person_photo import shared_person_detector
 

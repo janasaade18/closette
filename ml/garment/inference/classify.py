@@ -35,6 +35,9 @@ class Scores:
     # Set when the photo looks more like something Closette doesn't keep, such
     # as a ring, than like any label. Those things never become a label.
     not_supported: str | None = None
+    # How much more the photo looks like an everyday thing (a screen, food, a
+    # pet) than like any garment, 0..1.
+    not_clothing: float = 0.0
 
 
 class ZeroShotClassifier:
@@ -48,6 +51,7 @@ class ZeroShotClassifier:
         self._texts = None
         self._prompt_rows = prompts(self.taxonomy)
         self._other_rows = list(self.taxonomy.get("not_supported", {}).items())
+        self._thing_rows = list(self.taxonomy.get("not_clothing", {}).items())
 
     def predict(self, image: Image.Image) -> Scores:
         self._ensure()
@@ -62,10 +66,15 @@ class ZeroShotClassifier:
         embedding = vector[0].detach().cpu().numpy()
         # The labels' scores are the same as without the extra prompts.
         probabilities = logits[: len(ids)].softmax(dim=-1)
-        best = int(logits.argmax())
+        others = len(ids) + len(self._other_rows)
+        best = int(logits[:others].argmax())
+        not_clothing = 0.0
+        if self._thing_rows:
+            with_things = torch.cat([logits[: len(ids)], logits[others:]]).softmax(dim=-1)
+            not_clothing = float(with_things[len(ids) :].sum())
         not_supported = self._other_rows[best - len(ids)][0] if best >= len(ids) else None
         scores = {ids[index]: float(probabilities[index]) for index in range(len(ids))}
-        return Scores(scores, _unit(embedding), self.name, self.model_id, not_supported)
+        return Scores(scores, _unit(embedding), self.name, self.model_id, not_supported, not_clothing)
 
     def _ensure(self) -> None:
         if self._texts is not None:
@@ -78,7 +87,7 @@ class ZeroShotClassifier:
             self._model, self._processor, self._device = shared()
             # The descriptions never change, so they are read once and not again
             # for every photo.
-            texts = [row[1] for row in (*self._prompt_rows, *self._other_rows)]
+            texts = [row[1] for row in (*self._prompt_rows, *self._other_rows, *self._thing_rows)]
             self._texts = text_vectors(self._model, self._processor, self._device, texts)
 
 

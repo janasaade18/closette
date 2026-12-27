@@ -22,7 +22,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from quality.garment_cutout import build_cutout
+from quality.garment_cutout import CutoutFailed, build_cutout
+from quality.matting import log
 from quality.lighting import score_lighting
 
 GARMENT_ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,7 @@ KNOWN_FIELDS = ("category", "subcategory", "confidence", "color", "pattern", "te
 CUTOUT_MAX_SIDE = 1280
 CUTOUT_WEBP_QUALITY = 90
 JEWELRY = {"necklace", "earrings"}
+BAD_CUTOUT = "We couldn't cut this piece out cleanly. Lay it alone on a plain surface and take the photo again."
 
 
 def encode_cutout(cutout: Image.Image) -> tuple[bytes, str]:
@@ -188,16 +190,32 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
         localization = None
     if localization is not None:
         mask, label_map, core = localization.mask, localization.label_map, localization.core_mask()
+        foreground = localization.foreground
     else:
-        mask, label_map, core = None, None, None
-    cutout = build_cutout(
-        image,
-        garment_mask=mask,
-        label_map=label_map,
-        garment_core=core,
-        box=garment.get("box"),
-        footwear=kind == "footwear",
-    )
+        mask, label_map, core, foreground = None, None, None, None
+    try:
+        cutout = build_cutout(
+            image,
+            garment_mask=mask,
+            label_map=label_map,
+            garment_core=core,
+            foreground=foreground,
+            footwear=kind == "footwear",
+        )
+    except CutoutFailed as error:
+        log(f"No cutout: {error}")
+        return SavePrep(
+            {
+                "status": "bad_cutout",
+                "reason": "bad_cutout",
+                "message": BAD_CUTOUT,
+                "lighting": lighting,
+                "garments": [],
+                "model_version": MODEL_VERSION,
+                "type_model_version": type_model_version,
+            },
+            None,
+        )
     return SavePrep(
         {
             "status": "success",
