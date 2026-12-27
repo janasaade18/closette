@@ -7,8 +7,6 @@ two, cleans the edge colours and checks whether the photo should be retaken.
 
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 from PIL import Image
 
@@ -96,28 +94,44 @@ def resize_mask(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 
 
 def label_components(binary: np.ndarray) -> tuple[np.ndarray, int]:
-    """8-connected labelling. 0 is background, components are 1..count."""
+    """8-connected labelling. 0 is background, components are 1..count.
+
+    Works on whole runs of pixels instead of single ones, so a full-size photo
+    takes milliseconds.
+    """
     height, width = binary.shape
+    edges = np.diff(np.pad(binary.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows, starts = np.nonzero(edges == 1)
+    ends = np.nonzero(edges == -1)[1]  # exclusive
+    parent = list(range(len(rows)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    first_of_row = np.searchsorted(rows, np.arange(height + 1))
+    start_list, end_list = starts.tolist(), ends.tolist()
+    for row in range(1, height):
+        above, above_end = int(first_of_row[row - 1]), int(first_of_row[row])
+        here, here_end = above_end, int(first_of_row[row + 1])
+        while above < above_end and here < here_end:
+            # Runs that overlap, or touch at a corner, are the same piece.
+            if start_list[above] <= end_list[here] and start_list[here] <= end_list[above]:
+                first, second = sorted((root(above), root(here)))
+                parent[second] = first
+            if end_list[above] < end_list[here]:
+                above += 1
+            else:
+                here += 1
+
     labels = np.zeros((height, width), dtype=np.int32)
-    count = 0
-    for start_y, start_x in zip(*np.nonzero(binary)):
-        if labels[start_y, start_x]:
-            continue
-        count += 1
-        labels[start_y, start_x] = count
-        queue = deque([(start_y, start_x)])
-        while queue:
-            y, x = queue.popleft()
-            for dy in (-1, 0, 1):
-                ny = y + dy
-                if ny < 0 or ny >= height:
-                    continue
-                for dx in (-1, 0, 1):
-                    nx = x + dx
-                    if 0 <= nx < width and binary[ny, nx] and not labels[ny, nx]:
-                        labels[ny, nx] = count
-                        queue.append((ny, nx))
-    return labels, count
+    numbers: dict[int, int] = {}
+    for index, row in enumerate(rows.tolist()):
+        number = numbers.setdefault(root(index), len(numbers) + 1)
+        labels[row, start_list[index] : end_list[index]] = number
+    return labels, len(numbers)
 
 
 # Two shoes of a pair: similar size (one may be seen side-on) and similar colours.
