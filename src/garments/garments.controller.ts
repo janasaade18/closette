@@ -2,7 +2,10 @@ import {
   Body,
   Controller,
   Get,
+  Param,
+  ParseUUIDPipe,
   Post,
+  Put,
   Req,
   UploadedFile,
   UseGuards,
@@ -20,7 +23,9 @@ import {
 import { memoryStorage } from 'multer';
 import { SupabaseUserGuard } from '../common/guards/supabase-user.guard';
 import { AppearanceService } from './appearance.service';
+import { CutoutService } from './cutout.service';
 import { AnalyzeAppearanceDto } from './dto/analyze-appearance.dto';
+import { FixCutoutDto } from './dto/fix-cutout.dto';
 import { SaveGarmentDto } from './dto/save-garment.dto';
 import { GarmentsService } from './garments.service';
 import { LightingService } from './lighting.service';
@@ -34,6 +39,7 @@ export class GarmentsController {
     private readonly appearanceService: AppearanceService,
     private readonly lightingService: LightingService,
     private readonly saveGarmentService: SaveGarmentService,
+    private readonly cutoutService: CutoutService,
   ) {}
 
   @Get('taxonomy')
@@ -149,5 +155,48 @@ export class GarmentsController {
       // Always the signed-in user, whatever the request says.
       profileId: request.userId,
     });
+  }
+
+  @Get(':id/cutout')
+  @ApiBearerAuth()
+  @UseGuards(SupabaseUserGuard)
+  @ApiOperation({
+    summary: 'Open a piece in "Fix cutout"',
+    description:
+      'The photo it was cut from (null for pieces saved before photos were kept), the cutout on the same frame, and the strokes drawn so far.',
+  })
+  openCutout(
+    @Req() request: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.cutoutService.open(id, request.userId);
+  }
+
+  @Post(':id/cutout/preview')
+  @ApiBearerAuth()
+  @UseGuards(SupabaseUserGuard)
+  @ApiOperation({ summary: 'The cutout with these strokes. Saves nothing.' })
+  previewCutout(
+    @Req() request: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FixCutoutDto,
+  ) {
+    return this.cutoutService.preview(id, request.userId, dto.strokes);
+  }
+
+  @Put(':id/cutout')
+  @ApiBearerAuth()
+  @UseGuards(SupabaseUserGuard)
+  @ApiOperation({
+    summary: 'Save the fixed cutout',
+    description:
+      'Replaces the picture of the piece. An empty list of strokes goes back to the automatic cutout.',
+  })
+  saveCutout(
+    @Req() request: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FixCutoutDto,
+  ) {
+    return this.cutoutService.save(id, request.userId, dto.strokes);
   }
 }

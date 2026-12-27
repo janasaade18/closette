@@ -32,6 +32,7 @@ from quality import compose
 from quality.cutout import crop_to_alpha
 from quality.matting import BiRefNetMatter, log, shared_matter
 from quality.outline import foreground_from_mask, outline_matte
+from quality.refine import make_source
 
 MAX_SIDE = 2048
 CROP_PADDING = 0.06
@@ -51,6 +52,8 @@ class CutoutResult:
     image: Image.Image
     method: str
     warnings: list[str] = field(default_factory=list)
+    # The photo with the cutout as its transparency (WebP), for "Fix cutout".
+    source: bytes | None = None
 
 
 def limit_side(image: Image.Image, max_side: int = MAX_SIDE) -> Image.Image:
@@ -165,7 +168,8 @@ def build_cutout(
         rgba, warnings = compose_cutout(working, matte, garment_mask, label_map, garment_core, footwear=footwear)
         if "no_garment" in warnings or _is_scraps(rgba, garment_mask, worn="worn" in warnings):
             return None
-        return CutoutResult(crop_to_alpha(rgba, pad_ratio=CROP_PADDING), method, warnings)
+        alpha = np.asarray(rgba, dtype=np.float32)[..., 3] / 255.0
+        return CutoutResult(crop_to_alpha(rgba, pad_ratio=CROP_PADDING), method, warnings, make_source(working, alpha))
 
     if matter.ready():
         try:

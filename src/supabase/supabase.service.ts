@@ -13,6 +13,8 @@ import {
 
 /** Postgres: a row with this primary key already exists. */
 const UNIQUE_VIOLATION = '23505';
+/** Private: the photos pieces were cut from. */
+const ORIGINALS_BUCKET = 'garment-originals';
 
 @Injectable()
 export class SupabaseService {
@@ -83,6 +85,33 @@ export class SupabaseService {
 
     const { data } = this.client.storage.from(bucket).getPublicUrl(path);
     return data.publicUrl;
+  }
+
+  async downloadWardrobeCutout(path: string): Promise<Buffer> {
+    return this.download(this.getWardrobeImagesBucket(), path);
+  }
+
+  async uploadOriginal(path: string, buffer: Buffer): Promise<void> {
+    const { error } = await this.client.storage
+      .from(ORIGINALS_BUCKET)
+      .upload(path, buffer, { contentType: 'image/webp', upsert: true });
+    if (error) {
+      throw this.failure('Failed to keep the photo', error.message);
+    }
+  }
+
+  async downloadOriginal(path: string): Promise<Buffer> {
+    return this.download(ORIGINALS_BUCKET, path);
+  }
+
+  private async download(bucket: string, path: string): Promise<Buffer> {
+    const { data, error } = await this.client.storage
+      .from(bucket)
+      .download(path);
+    if (error) {
+      throw this.failure('Failed to load the picture', error.message);
+    }
+    return Buffer.from(await data.arrayBuffer());
   }
 
   /**
@@ -211,6 +240,9 @@ export class SupabaseService {
         .from(this.getWardrobeImagesBucket())
         .remove([cutoutPath]);
     }
+    await this.client.storage
+      .from(ORIGINALS_BUCKET)
+      .remove([`${profileId}/${garmentId}.webp`]);
 
     const { error } = await this.client
       .from('garments')

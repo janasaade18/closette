@@ -11,6 +11,7 @@ import { readFile, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SupabaseService } from '../supabase/supabase.service';
+import { CutoutService } from './cutout.service';
 import { SaveGarmentDto } from './dto/save-garment.dto';
 import { MlRunnerService } from './ml-runner.service';
 
@@ -53,6 +54,8 @@ type PreparePayload = {
   cutout_path?: string | null;
   /** From the ML service: the cutout file (WebP by default). */
   cutout_base64?: string;
+  /** The photo with the automatic cutout as its transparency, kept privately. */
+  source_base64?: string;
   /** Older ML service builds sent a PNG here. */
   cutout_png_base64?: string;
   /** image/webp or image/png; missing means PNG. */
@@ -106,6 +109,7 @@ export class SaveGarmentService {
   constructor(
     private readonly mlRunner: MlRunnerService,
     private readonly supabase: SupabaseService,
+    private readonly cutouts: CutoutService,
   ) {}
 
   /**
@@ -289,6 +293,14 @@ export class SaveGarmentService {
       };
 
       const saved = await this.supabase.insertGarment(row);
+      if (prepared.source_base64) {
+        // Not awaited: the piece is saved, and the user shouldn't wait for more.
+        void this.cutouts.keepPhoto(
+          garmentId,
+          dto.profileId,
+          Buffer.from(prepared.source_base64, 'base64'),
+        );
+      }
       if (prepared.cutout_method === 'segformer-outline') {
         this.logger.warn(
           'Cutout used the backup because BiRefNet is not running. `python check_cutout.py` in ml/garment says why.',

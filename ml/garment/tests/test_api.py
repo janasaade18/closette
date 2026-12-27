@@ -113,6 +113,32 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["error"], "bad_lighting")
 
+    def test_cutout_edit(self) -> None:
+        photo = Image.new("RGB", (120, 120), (150, 120, 90))
+        photo.paste((170, 20, 35), (30, 30, 90, 90))
+        alpha = Image.new("L", (120, 120), 0)
+        alpha.paste(255, (30, 30, 90, 90))
+        photo.putalpha(alpha)
+        buffer = io.BytesIO()
+        photo.save(buffer, "WEBP", exact=True)
+
+        def send(strokes, **fields):
+            return self.client.post(
+                "/v1/garments/cutout-edit",
+                files={"source": ("source.webp", buffer.getvalue(), "image/webp")},
+                data={"strokes": strokes, **fields},
+            )
+
+        opened = send("[]", want="open").json()
+        self.assertEqual((opened["width"], opened["height"]), (120, 120))
+        self.assertTrue(opened["photo"].startswith("data:image/webp;base64,"))
+        self.assertIsNone(send("[]", want="open", has_photo="false").json()["photo"])
+        dot = '[{"mode": "erase", "size": 0.1, "smart": false, "points": [[0.5, 0.5]]}]'
+        self.assertGreater(send(dot, want="final").json()["changed"], 0)
+        self.assertEqual(send("[{}]").status_code, 400)
+        everything = '[{"mode": "erase", "size": 0.5, "smart": false, "points": [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]]}]'
+        self.assertEqual(send(everything, want="final").status_code, 422)
+
     def test_model_error_is_500(self) -> None:
         client = TestClient(create_app(GarmentPipeline(Boom())))
         response = client.post(

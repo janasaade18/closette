@@ -12,6 +12,7 @@ function setup(options: { role?: string; ownsBrand?: boolean; failOn?: string } 
   const steps: string[] = [];
   const files: Record<string, string[]> = {
     'wardrobe-images': Array.from({ length: 130 }, (_, i) => `${ME}/${i}.png`).concat('user-b/1.png'),
+    'garment-originals': [`${ME}/1.webp`, 'user-b/1.webp'],
     'tryon-photos': [`${ME}/1.webp`],
     'tryon-results': [],
     avatars: [`${ME}/avatar.jpg`, 'user-b/avatar.jpg'],
@@ -79,6 +80,7 @@ Deno.test('deletes the photos, the data and then the login, and nobody else’s'
   equal(steps, [`profiles:${ME}`, `users:${ME}`, `login:${ME}`]);
   equal(files, {
     'wardrobe-images': ['user-b/1.png'],
+    'garment-originals': ['user-b/1.webp'],
     'tryon-photos': [],
     'tryon-results': [],
     avatars: ['user-b/avatar.jpg'],

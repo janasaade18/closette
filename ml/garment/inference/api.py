@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import logging
 import os
@@ -26,6 +27,7 @@ from quality.lighting import score_lighting
 from quality.matting import shared_matter
 from quality.person_photo import check_person_photo
 from quality.product_check import SegmenterMissing, check_product
+from quality.refine import BadEdits, CutoutEditor, NothingLeft, read_strokes
 from quality.save_prep import encode_cutout, prepare_save
 from taxonomy import MODEL_VERSION, load_taxonomy
 
@@ -63,6 +65,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
     app.state.pipeline = pipeline
     app.state.person_detector = person_detector
     photos = Photos(lambda: _pipeline(app))
+    editor = CutoutEditor()
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -240,6 +243,31 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
         )
         return result
 
+    @app.post("/v1/garments/cutout-edit")
+    async def cutout_edit(
+        source: UploadFile = File(...),
+        strokes: str = Form("[]"),
+        has_photo: bool = Form(True),
+        want: str = Form("preview"),
+    ) -> dict:
+        """Draw the user's strokes on a saved cutout. No model runs.
+
+        `source` is the photo with the automatic cutout as its transparency
+        (`source_base64` from save-prep), or the cutout alone with has_photo=false.
+        want=open: the photo and the cutout, to start. preview: the cutout.
+        final: the finished closet file and how much was changed.
+        """
+        data = await source.read(MAX_IMAGE_BYTES + 1)
+        try:
+            return await run_in_threadpool(_cutout_edit, editor, data, strokes, has_photo, want)
+        except BadEdits as exc:
+            raise HTTPException(status_code=400, detail=error_body("bad_edits", str(exc))) from exc
+        except NothingLeft as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=error_body("nothing_left", "Everything is erased. Bring some of the piece back first."),
+            ) from exc
+
     @app.post("/v1/garments/product-check")
     async def product_check(
         image: UploadFile = File(...),
@@ -382,7 +410,30 @@ def _prepare_unknown(pipeline: GarmentPipeline, image, k: int) -> dict:
         data, mime = encode_cutout(prepared.cutout)
         result["cutout_base64"] = base64.b64encode(data).decode("ascii")
         result["cutout_mime"] = mime
+    if prepared.source is not None:
+        result["source_base64"] = base64.b64encode(prepared.source).decode("ascii")
     return result
+
+
+def _cutout_edit(editor: CutoutEditor, source: bytes, strokes: str, has_photo: bool, want: str) -> dict:
+    drawn = read_strokes(strokes)
+    if want == "final":
+        cutout, changed = editor.final(source, drawn, has_photo=has_photo)
+        data, mime = encode_cutout(cutout)
+        return {"cutout_base64": base64.b64encode(data).decode("ascii"), "cutout_mime": mime, "changed": changed}
+    preview = editor.preview(source, drawn, has_photo=has_photo)
+    result = {"cutout": _data_uri(preview), "width": preview.width, "height": preview.height}
+    if want == "open":
+        photo = editor.photo(source, has_photo=has_photo)
+        result["photo"] = None if photo is None else _data_uri(photo)
+    return result
+
+
+def _data_uri(image) -> str:
+    buffer = io.BytesIO()
+    # method=2: a third of a second faster, and only the phone next to us gets it.
+    image.save(buffer, "WEBP", quality=85, method=2)
+    return "data:image/webp;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def _pipeline(app: FastAPI) -> GarmentPipeline:

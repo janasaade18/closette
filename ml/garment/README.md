@@ -147,6 +147,28 @@ therefore uses two models (`quality/garment_cutout.py`):
 `cutout_method` in the response says which path ran (`birefnet-lite`,
 `birefnet-full` or `segformer-outline`).
 
+### Fixing a cutout by hand
+
+`POST /v1/garments/cutout-edit` draws the user's strokes (`quality/refine.py`).
+No model runs, so each stroke takes about 0.3 s.
+
+- `save-prep` also returns `source_base64`: the photo around the piece, with the
+  automatic cutout as its transparency. Nest keeps it in the private
+  `garment-originals` bucket.
+- Strokes are lines, not pixels: `{mode: erase|keep, size, smart, points}`. They
+  are always drawn on the source, so undo and going back lose nothing.
+- **Smart edges:** the middle of the stroke says which colors are meant, the
+  area just outside it says what is on the other side. Each spot goes to the
+  side it looks like, and a guided filter puts the edge on the photo's edge.
+  When both sides look the same, the brush does exactly what was painted.
+- `changed` is the share of the automatic cutout the user changed. The query at
+  the end of `20261230_fix_cutout.sql` turns it into a table for the report.
+
+Measured on 31 photos: 371 times a piece of the cutout was removed, or floor was
+added, and a rough stroke repaired it. Wrong pixels, as a share of the damage
+(median): plain brush 75%, smart brush 7%. The strokes were simulated, not drawn
+by people, and the automatic cutout counted as the truth.
+
 To compare old and new cutouts on the test photos:
 
 ```bash

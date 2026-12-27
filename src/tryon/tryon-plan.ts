@@ -140,6 +140,14 @@ export function orderForTryOn<T extends { slot: TryOnSlot }>(
 }
 
 /**
+ * "Fix cutout" keeps the path and changes the address (?v=...). Without this, a
+ * fixed piece would still get the old try-on picture.
+ */
+function pictureVersion(piece: ResolvedPiece): string {
+  return /\?v=[\w-]+$/.exec(piece.imageUrl ?? '')?.[0] ?? '';
+}
+
+/**
  * Model-independent signature of a full look, used to reuse an already-made
  * look from either worker even when both workers are offline.
  */
@@ -149,7 +157,7 @@ export function outfitSignature(
 ): string {
   const applied = ordered.map(
     (piece) =>
-      `${piece.source}:${piece.id}:${piece.imagePath}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
+      `${piece.source}:${piece.id}:${piece.imagePath}${pictureVersion(piece)}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
   );
   return JSON.stringify({ person: personPhotoPath, applied });
 }
@@ -169,7 +177,7 @@ export function stepCacheKeys(
       .slice(0, index + 1)
       .map(
         (piece) =>
-          `${piece.source}:${piece.id}:${piece.imagePath}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
+          `${piece.source}:${piece.id}:${piece.imagePath}${pictureVersion(piece)}:${CLOTH_TYPE_BY_SLOT[piece.slot]}`,
       );
     return createHash('sha256')
       .update(
