@@ -11,7 +11,17 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from quality.refine import BadEdits, CutoutEditor, NothingLeft, changed_share, make_source, read_strokes
+from quality.refine import (
+    BadEdits,
+    CutoutEditor,
+    NothingLeft,
+    _Canvas,
+    _enlarge,
+    _read_source,
+    changed_share,
+    make_source,
+    read_strokes,
+)
 
 FLOOR, STRAP = (150, 120, 90), (170, 20, 35)
 
@@ -73,6 +83,43 @@ class RefineTest(unittest.TestCase):
         solid = self.solid([stroke("erase", [self.at(312, 235), self.at(312, 295)], size=0.14)])
         self.assertLess(solid[230 - 119 : 300 - 119, 306 - 19 : 326 - 19].mean(), 0.05)
         self.assertGreater(solid[230 - 119 : 300 - 119, 280 - 19 : 298 - 19].mean(), 0.95)
+
+    def test_black_bits_next_to_black_trousers_go(self) -> None:
+        # The bits have the trousers' color, so the brush used to keep them.
+        photo = np.full((400, 400, 3), (190, 180, 170), dtype=np.uint8)
+        cut = np.zeros((400, 400), dtype=np.float32)
+        for area in ((slice(60, 340), slice(120, 240)), (slice(300, 312), slice(262, 280)), (slice(322, 330), slice(270, 276))):
+            photo[area] = (14, 16, 20)
+            cut[area] = 1.0
+        self.source = make_source(Image.fromarray(photo), cut)
+        self.left, self.top = 22, 0  # 35% of 280 px, and no further than the photo
+        dab = [self.at(260, 306), self.at(282, 306), self.at(273, 326)]
+        solid = self.solid([stroke("erase", dab, size=0.09)])
+        self.assertEqual(int(solid[290:, 255 - self.left :].sum()), 0)
+        self.assertGreater(solid[60:340, 120 - self.left : 236 - self.left].mean(), 0.98)
+
+    def test_what_is_saved_is_what_was_shown(self) -> None:
+        # A phone photo is larger than the preview. The strokes used to be drawn
+        # again at full size, which left bits the user had seen disappear.
+        rng = np.random.default_rng(5)
+        small = np.full((160, 160, 3), (150, 120, 90), dtype=np.int16)
+        small[20:140, 30:90] = (30, 32, 40)
+        small = np.clip(small + rng.integers(-25, 26, small.shape), 0, 255).astype(np.uint8)
+        photo = Image.fromarray(small).resize((1600, 1600), Image.Resampling.BICUBIC)
+        cut = np.zeros((1600, 1600), dtype=np.float32)
+        cut[200:1400, 300:900] = 1.0
+        cut[900:1300, 900:1100] = 1.0  # floor that was kept
+        source = make_source(photo, cut)
+        points = [[0.62, 0.55], [0.66, 0.66], [0.6, 0.72], [0.67, 0.8]]
+        strokes = read_strokes([stroke("erase", points, size=0.07)])
+        shown = np.asarray(self.editor.preview(source, strokes, has_photo=True))[..., 3]
+        full = _Canvas(_read_source(source, 1600), True)
+        small_canvas = self.editor._canvas(source, True, 1024)
+        saved = _enlarge(small_canvas.automatic, small_canvas.draw(strokes), full.automatic)
+        self.assertGreater(full.automatic.shape[0], shown.shape[0])
+        again = np.asarray(Image.fromarray(saved).resize(shown.shape[::-1], Image.Resampling.BOX))
+        self.assertEqual(int(((again > 0.4) & (shown < 20)).sum()), 0)
+        self.assertEqual(int(((again < 0.6) & (shown > 235)).sum()), 0)
 
     def test_undo_gives_back_the_same_picture(self) -> None:
         first = stroke("erase", [self.at(150, 250)])

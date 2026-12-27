@@ -171,7 +171,10 @@ class CutoutEditor:
     def final(self, source: bytes, strokes: list[Stroke], *, has_photo: bool) -> tuple[Image.Image, float]:
         """(the cutout for the closet, how much of it the user changed 0..1)."""
         canvas = _Canvas(_read_source(source, SOURCE_MAX_SIDE), has_photo)
-        alpha = canvas.draw(strokes).copy()
+        # Taken from the preview, not drawn again: at another size the brush can
+        # decide differently, and what is saved must be what the user saw.
+        small = self._canvas(source, has_photo, PREVIEW_MAX_SIDE)
+        alpha = _enlarge(small.automatic, small.draw(strokes), canvas.automatic)
         alpha[alpha < 0.04] = 0.0
         if int((alpha >= 0.5).sum()) < 0.0005 * alpha.size:
             raise NothingLeft
@@ -192,6 +195,20 @@ def _read_source(source: bytes, max_side: int) -> Image.Image:
     rgb = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     rgb.putalpha(image.getchannel("A").resize(size, Image.Resampling.BILINEAR))
     return rgb
+
+
+def _enlarge(automatic: np.ndarray, drawn: np.ndarray, full: np.ndarray) -> np.ndarray:
+    """The preview's result at full size. Untouched parts keep their full-size edge."""
+    if drawn.shape == full.shape:
+        return drawn.copy()
+    size = full.shape[::-1]
+    touched = compose.dilate(np.abs(drawn - automatic) > 0.02, 2).astype(np.float32)
+
+    def grow(values: np.ndarray) -> np.ndarray:
+        return np.asarray(Image.fromarray(values, mode="F").resize(size, Image.Resampling.BILINEAR))
+
+    weight = np.clip(grow(touched), 0.0, 1.0)
+    return np.clip(full * (1.0 - weight) + grow(drawn.astype(np.float32)) * weight, 0.0, 1.0)
 
 
 def changed_share(before: np.ndarray, after: np.ndarray) -> float:
@@ -266,10 +283,25 @@ def apply_stroke(
         if stroke.smart:
             middle = _painted(shape, (top, left), points, max(1.0, brush * MIDDLE))
             weight = _snap(photo, now, painted, middle, brush, erase=stroke.erase) * soft
+            if stroke.erase:
+                weight = np.maximum(weight, _covered_bits(now, painted))
         change = now * (1.0 - weight) if stroke.erase else 1.0 - (1.0 - now) * (1.0 - weight)
     result = alpha.copy()
     result[area] = change
     return result
+
+
+def _covered_bits(now: np.ndarray, painted: np.ndarray) -> np.ndarray:
+    """Loose bits that were painted over completely.
+
+    They go whatever their color. A black bit next to black trousers looks like
+    the trousers, but nobody paints over all of it to keep it.
+    """
+    labels, count = compose.label_components(now > 0.04)
+    outside = np.bincount(labels[~painted], minlength=count + 1)
+    covered = outside == 0
+    covered[0] = False
+    return compose.dilate(covered[labels], 1).astype(np.float32) if covered.any() else np.zeros_like(now)
 
 
 def _snap(
