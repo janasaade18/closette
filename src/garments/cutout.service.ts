@@ -34,6 +34,8 @@ export type OpenCutout = {
   photo: string | null;
   cutout: string;
   strokes: CutoutStrokeDto[];
+  /** How large it shows on outfits; 1 is normal. */
+  zoom: number;
 };
 
 /**
@@ -81,6 +83,7 @@ export class CutoutService {
       photo: typeof opened.photo === 'string' ? opened.photo : null,
       cutout: String(opened.cutout),
       strokes,
+      zoom: savedZoom(garment),
     };
   }
 
@@ -88,6 +91,7 @@ export class CutoutService {
     garmentId: string,
     profileId: string,
     strokes: CutoutStrokeDto[],
+    cropped = false,
   ): Promise<{ cutout: string }> {
     checkPoints(strokes);
     // Every stroke comes through here, so an open piece isn't looked up again.
@@ -97,7 +101,11 @@ export class CutoutService {
         await this.garment(garmentId, profileId),
         profileId,
       ));
-    const drawn = await this.draw(source, strokes, 'preview');
+    const drawn = await this.draw(
+      source,
+      strokes,
+      cropped ? 'cropped' : 'preview',
+    );
     return { cutout: String(drawn.cutout) };
   }
 
@@ -106,9 +114,11 @@ export class CutoutService {
     garmentId: string,
     profileId: string,
     strokes: CutoutStrokeDto[],
+    wantedZoom?: number,
   ): Promise<{ garment: Garment }> {
     checkPoints(strokes);
     const garment = await this.garment(garmentId, profileId);
+    const zoom = Math.round((wantedZoom ?? savedZoom(garment)) * 100) / 100;
     const source = await this.source(garment, profileId);
     const drawn = await this.draw(source, strokes, 'final');
     // Before the picture is replaced, or an old piece could never go back.
@@ -123,10 +133,12 @@ export class CutoutService {
     );
     const updated = await this.supabase.updateGarment(garmentId, profileId, {
       // The path stays, because outfits and try-ons point at it. Phones keep a
-      // picture for a year, so the changed one needs a new address.
-      cutout_url: `${url.split('?')[0]}?v=${Date.now().toString(36)}`,
+      // picture for a year, so the changed one needs a new address. The size
+      // travels with it, so every outfit that shows the picture has it too.
+      cutout_url: `${url.split('?')[0]}?v=${Date.now().toString(36)}${zoom === 1 ? '' : `&z=${zoom}`}`,
       cutout_source: source.hasPhoto ? 'photo' : 'cutout',
-      cutout_edits: strokes.length ? { version: 1, strokes } : null,
+      cutout_edits:
+        strokes.length || zoom !== 1 ? { version: 1, strokes, zoom } : null,
       cutout_changed: strokes.length ? Number(drawn.changed) || 0 : null,
       cutout_edited_at: strokes.length ? new Date().toISOString() : null,
     });
@@ -198,7 +210,7 @@ export class CutoutService {
   private async draw(
     source: Source,
     strokes: CutoutStrokeDto[],
-    want: 'open' | 'preview' | 'final',
+    want: 'open' | 'preview' | 'cropped' | 'final',
   ): Promise<Record<string, unknown>> {
     const mlUrl = (
       process.env.CLOSETTE_GARMENT_ML_URL?.trim() || DEFAULT_ML_URL
@@ -272,6 +284,12 @@ function savedStrokes(garment: Garment): CutoutStrokeDto[] {
   const edits = garment.cutout_edits as { strokes?: unknown } | null;
   const strokes = garment.cutout_source ? edits?.strokes : null;
   return Array.isArray(strokes) ? (strokes as CutoutStrokeDto[]) : [];
+}
+
+function savedZoom(garment: Garment): number {
+  const edits = garment.cutout_edits as { zoom?: unknown } | null;
+  const zoom = edits?.zoom;
+  return typeof zoom === 'number' && zoom >= 0.5 && zoom <= 2.5 ? zoom : 1;
 }
 
 function checkPoints(strokes: CutoutStrokeDto[]) {

@@ -72,12 +72,14 @@ def compose_cutout(
     garment_core: np.ndarray | None = None,
     *,
     footwear: bool = False,
+    dust: bool = True,
 ) -> tuple[Image.Image, list[str]]:
     """Combine a BiRefNet matte with SegFormer's view of the garment. Pure numpy.
 
     `garment_mask` is SegFormer's garment area including sleeves it labelled as
     arms; `garment_core` is the garment class alone, used for worn photos so
-    bare arms and legs are not kept.
+    bare arms and legs are not kept. `dust` removes tiny loose specks; off for
+    jewelry, where a thin chain can be made of them.
     """
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
     size = image.size
@@ -95,6 +97,8 @@ def compose_cutout(
 
     # Faint noise far from the garment should be fully transparent.
     alpha[alpha < 0.04] = 0.0
+    if dust:
+        alpha = compose.drop_dust(alpha)
 
     foreground = compose.estimate_foreground(rgb, alpha)
     warnings = compose.assess(alpha, worn=worn)
@@ -152,6 +156,7 @@ def build_cutout(
     foreground: np.ndarray | None = None,
     matter: BiRefNetMatter | None = None,
     footwear: bool = False,
+    jewelry: bool = False,
 ) -> CutoutResult:
     """The cutout saved to the closet, cropped to the garment with a little padding.
 
@@ -165,7 +170,9 @@ def build_cutout(
     matter = matter or shared_matter()
 
     def finish(matte: np.ndarray, method: str) -> CutoutResult | None:
-        rgba, warnings = compose_cutout(working, matte, garment_mask, label_map, garment_core, footwear=footwear)
+        rgba, warnings = compose_cutout(
+            working, matte, garment_mask, label_map, garment_core, footwear=footwear, dust=not jewelry
+        )
         if "no_garment" in warnings or _is_scraps(rgba, garment_mask, worn="worn" in warnings):
             return None
         alpha = np.asarray(rgba, dtype=np.float32)[..., 3] / 255.0

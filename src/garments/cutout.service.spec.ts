@@ -94,6 +94,7 @@ describe('CutoutService', () => {
       photo: 'data:p',
       cutout: 'data:c',
       strokes: [stroke],
+      zoom: 1,
     });
     expect(supabase.downloadOriginal).toHaveBeenCalledWith(ORIGINAL);
     expect(sent[0]).toEqual({
@@ -141,7 +142,7 @@ describe('CutoutService', () => {
     expect(sent[0].hasPhoto).toBe('false');
     expect(garment).toMatchObject({
       cutout_source: 'cutout',
-      cutout_edits: { version: 1, strokes: [stroke] },
+      cutout_edits: { version: 1, strokes: [stroke], zoom: 1 },
       cutout_changed: 0.12,
     });
     const url = String(garment.cutout_url);
@@ -159,6 +160,33 @@ describe('CutoutService', () => {
       cutout_changed: null,
       cutout_edited_at: null,
     });
+  });
+
+  it('keeps the size with the picture, and counts it as no fix', async () => {
+    const { service } = setup({ ...NEW, cutout_edits: null });
+    const { garment } = await service.save(ID, ME, [], 1.254);
+    expect(String(garment.cutout_url).endsWith('&z=1.25')).toBe(true);
+    expect(garment).toMatchObject({
+      cutout_edits: { version: 1, strokes: [], zoom: 1.25 },
+      cutout_changed: null,
+      cutout_edited_at: null,
+    });
+  });
+
+  it('leaves the size alone when an older app saves strokes', async () => {
+    const { service } = setup({
+      ...NEW,
+      cutout_edits: { version: 1, strokes: [], zoom: 1.4 },
+    });
+    expect((await service.open(ID, ME)).zoom).toBe(1.4);
+    const { garment } = await service.save(ID, ME, [stroke]);
+    expect(String(garment.cutout_url).endsWith('&z=1.4')).toBe(true);
+  });
+
+  it('crops the preview when the size is being chosen', async () => {
+    const { service, sent } = setup(NEW);
+    await service.preview(ID, ME, [stroke], true);
+    expect(sent[0].want).toBe('cropped');
   });
 
   it('saves nothing when everything was erased', async () => {

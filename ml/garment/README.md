@@ -161,6 +161,11 @@ No model runs, so each stroke takes about 0.3 s.
   area just outside it says what is on the other side. Each spot goes to the
   side it looks like, and a guided filter puts the edge on the photo's edge.
   When both sides look the same, the brush does exactly what was painted.
+- Tiny loose specks (under 0.3% of the largest piece) are removed, because the
+  crop would include them and show the garment smaller. A small part the user
+  brought back stays, and jewelry is left alone.
+- `want=cropped` returns the cutout the way the closet shows it, for choosing its
+  size. The size itself is only in the picture's address (`&z=1.25`).
 - `changed` is the share of the automatic cutout the user changed. The query at
   the end of `20261230_fix_cutout.sql` turns it into a table for the report.
 
