@@ -16,6 +16,8 @@ async function emptyFolder(service: SupabaseClient, bucket: string, userId: stri
   const files = service.storage.from(bucket);
   for (;;) {
     const { data, error } = await files.list(userId, { limit: PAGE });
+    // A bucket whose migration hasn't run yet holds nothing.
+    if (error && /bucket not found/i.test(error.message)) return;
     if (error) throw error;
     if (!data?.length) return;
     const { error: removeError } = await files.remove(data.map((file) => `${userId}/${file.name}`));
@@ -54,7 +56,7 @@ export async function deleteAccount(password: string, deps: DeleteAccountDeps): 
     return { status: 401, body: { error: 'That password is wrong.' } };
   }
 
-  for (const bucket of [deps.wardrobeBucket, 'tryon-photos', 'tryon-results', 'avatars']) {
+  for (const bucket of [deps.wardrobeBucket, 'garment-originals', 'tryon-photos', 'tryon-results', 'avatars']) {
     await emptyFolder(service, bucket, userId);
   }
   // The closet hangs on profiles, the looks on users, and the calendar, saved

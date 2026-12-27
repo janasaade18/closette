@@ -2,6 +2,7 @@ import { UnprocessableEntityException } from '@nestjs/common';
 import { writeFile, mkdtemp } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { CutoutService } from './cutout.service';
 import { SaveGarmentService } from './save.service';
 import { MlRunnerService } from './ml-runner.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -20,9 +21,11 @@ describe('SaveGarmentService', () => {
     findGarment: jest.fn(),
     updateGarment: jest.fn(),
   };
+  const cutouts = { keepPhoto: jest.fn() };
   const service = new SaveGarmentService(
     mlRunner,
     supabase as unknown as SupabaseService,
+    cutouts as unknown as CutoutService,
   );
 
   beforeEach(() => {

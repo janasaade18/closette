@@ -4,6 +4,8 @@ import { json, optionsResponse } from '../_shared/requireAdmin.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 500;
+/** The photos "Fix cutout" works on, at <user id>/<piece id>.webp. */
+const ORIGINALS_BUCKET = 'garment-originals';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Garment = Record<string, unknown> & { id: string; profile_id: string; trashed_at: string | null };
@@ -162,6 +164,14 @@ export async function handleEmptyTrash(req: Request, deps: TrashDeps): Promise<R
           if (storageError) {
             errors.push({ id, message: `Item deleted, but its image could not be removed: ${storageError.message}` });
           }
+        }
+        // Pieces without an original are fine: removing a missing file is no error.
+        const { error: originalError } = await db.storage
+          .from(ORIGINALS_BUCKET)
+          .remove([`${rows[0].profile_id}/${id}.webp`]);
+        // Before the fix-cutout migration there is no such bucket.
+        if (originalError && !/bucket not found/i.test(originalError.message)) {
+          errors.push({ id, message: `Item deleted, but its photo could not be removed: ${originalError.message}` });
         }
       } catch (error) {
         errors.push({ id, message: messageOf(error) });

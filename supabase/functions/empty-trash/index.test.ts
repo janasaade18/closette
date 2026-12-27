@@ -35,6 +35,7 @@ function setup() {
       { id: id(5), profile_id: B, trashed_at: ago(11), cutout_path: 'b/5.png' },
     ] as Row[],
     removed: [] as string[],
+    originals: [] as string[],
     beforeDelete: (_id: string) => {},
     failDelete: new Set<string>(),
   };
@@ -102,10 +103,10 @@ function setup() {
     },
     storage: {
       from(bucket: string) {
-        assert(bucket === 'wardrobe-images', `unexpected bucket ${bucket}`);
+        assert(bucket === 'wardrobe-images' || bucket === 'garment-originals', `unexpected bucket ${bucket}`);
         return {
           remove: (paths: string[]) => {
-            state.removed.push(...paths);
+            (bucket === 'garment-originals' ? state.originals : state.removed).push(...paths);
             return Promise.resolve({ data: paths, error: null });
           },
         };
@@ -160,6 +161,7 @@ export const tests: Array<[string, () => Promise<void>]> = [
     equal(await res.json(), { deleted: 0, refused: [id(3)], errors: [] });
     assert(state.rows.some((r) => r.id === id(3)), 'other user item was deleted');
     equal(state.removed, []);
+    equal(state.originals, []);
   }],
 
   ['item not in Trash is refused', async () => {
@@ -193,6 +195,7 @@ export const tests: Array<[string, () => Promise<void>]> = [
     assert(state.rows.some((r) => r.id === id(4)), '9-day item was deleted');
     assert(!state.rows.some((r) => r.id === id(5)), '11-day item was kept');
     equal(state.removed, ['b/5.png']);
+    equal(state.originals, [`${B}/${id(5)}.webp`]);
   }],
 
   ['emptying all deletes only the caller trash and continues after an error', async () => {

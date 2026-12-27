@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SupabaseModule } from '../supabase/supabase.module';
 import { AppearanceService } from './appearance.service';
+import { CutoutService } from './cutout.service';
 import { GarmentsController } from './garments.controller';
 import { GarmentsService } from './garments.service';
 import { LightingService } from './lighting.service';
@@ -15,6 +16,7 @@ import { SaveGarmentService } from './save.service';
     AppearanceService,
     LightingService,
     SaveGarmentService,
+    CutoutService,
     MlRunnerService,
   ],
   exports: [GarmentsService],

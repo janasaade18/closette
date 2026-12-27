@@ -116,6 +116,9 @@ class Photos:
             data, mime = encode_cutout(prepared.cutout)
             payload["cutout_base64"] = base64.b64encode(data).decode("ascii")
             payload["cutout_mime"] = mime
+        if prepared.source is not None:
+            # Kept privately, so the user can fix the cutout later.
+            payload["source_base64"] = base64.b64encode(prepared.source).decode("ascii")
         logger.info("cutout %s ready in %.1f s", photo.id[:8], time.perf_counter() - started)
         return payload
 

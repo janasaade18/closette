@@ -59,6 +59,7 @@ def encode_cutout(cutout: Image.Image) -> tuple[bytes, str]:
 class SavePrep:
     payload: dict
     cutout: Image.Image | None
+    source: bytes | None = None
 
 
 def _color_pattern():
@@ -228,4 +229,5 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
             "type_model_version": type_model_version,
         },
         cutout.image,
+        cutout.source,
     )

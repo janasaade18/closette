@@ -116,6 +116,17 @@ describe('tryon-plan', () => {
     });
   });
 
+  it('does not reuse a look after the cutout was fixed by hand', () => {
+    const top = piece('top');
+    const url = 'https://x/top.webp';
+    const look = (imageUrl: string | null) =>
+      outfitSignature('me.webp', [{ ...top, imageUrl }]);
+    // Looks made before "Fix cutout" existed stay valid.
+    expect(look(url)).toEqual(look(null));
+    expect(look(`${url}?v=a1`)).not.toEqual(look(url));
+    expect(look(`${url}?v=a1`)).not.toEqual(look(`${url}?v=a2`));
+  });
+
   it('builds a model-independent outfit signature sensitive to photo and garments', () => {
     const base = [piece('bottom'), piece('top')];
     expect(outfitSignature('me.webp', base)).toEqual(
