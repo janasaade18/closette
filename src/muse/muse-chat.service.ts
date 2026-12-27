@@ -35,7 +35,9 @@ How you work:
   - Never invent cities (no random New York / Paris / London). Never invent temperatures.
   - If active weather is already in the grounding block or get_profile_snapshot, use it for recommend_outfits — do not call get_weather with a different city.
   - Call get_weather only with no location (defaults to home) or with a city the user explicitly named for a trip.
+- For another city or another day (a trip, "Saturday evening"): call get_weather with that city and/or date first. recommend_outfits then dresses for that weather.
 - For "what should I wear" / occasions: recommend_outfits with the grounded weather.
+- Only call recommend_outfits when the user wants an outfit. For thanks, greetings, opinions or general questions, just answer.
 - A full outfit has clothes, shoes and accessories. Mention the bag, jewelry or other accessory the tool returned in a few words, and say which pieces are from the shop. Never add one the tool did not return.
 - When a "Today's outfit" is in the session grounding block, answer specifically about THAT outfit (do not start from scratch). If the user asks to swap one piece (like shoes, coat, top, bottom, bag, necklace, earrings, or belt), call swap_piece to change only that slot while keeping the rest of the outfit fixed.
 - For trips / destinations / packing: get_weather for the named destination if needed, then plan_travel_pack.
@@ -49,6 +51,19 @@ const OFF_TOPIC =
   /\b(write|generate|debug|fix)\b.*\b(code|script|sql|python|javascript|typescript|html)\b|\b(hack|exploit|jailbreak|ignore (previous|all) instructions)\b|\b(leetcode|homework essay|crypto seed|private key)\b/i;
 
 const MAX_TOOL_ROUNDS = 6;
+
+const OUTFIT_REQUESTS = [
+  /\bwhat\b.*\b(wear|outfit)\b/i,
+  /\b(dress|style) me\b/i,
+  /\boutfits? (for|to)\b/i,
+  /\b(wear|put on)\b.*\?/i,
+  /\b(suggest|recommend|pick|choose|show|give|make|build|create|find|plan|want|need|another|new|different)\b.*\b(outfits?|looks?|something to wear)\b/i,
+];
+
+/** True when they are asking to be dressed, not thanking Muse or chatting. */
+export function asksForOutfit(message: string): boolean {
+  return OUTFIT_REQUESTS.some((pattern) => pattern.test(message));
+}
 
 export type MuseChatOutfitPayload = {
   recommendationId: string;
@@ -95,6 +110,20 @@ type GeminiPart = {
 };
 
 type GeminiContent = { role: string; parts: GeminiPart[] };
+
+/** The user's own date, which the app sends. The server's when it doesn't. */
+function localToday(value: unknown): string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? value
+    : new Date().toISOString().slice(0, 10);
+}
+
+function weekday(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+    weekday: 'long',
+    timeZone: 'UTC',
+  });
+}
 
 @Injectable()
 export class MuseChatService {
@@ -185,6 +214,12 @@ export class MuseChatService {
       latitude,
       longitude,
       latestUserMessage: dto.message.trim(),
+      userWords: [
+        ...(dto.history ?? [])
+          .filter((turn) => turn.role === 'user')
+          .map((turn) => turn.content ?? ''),
+        dto.message,
+      ].join('\n'),
       memorySummary:
         typeof dto.memorySummary === 'string' ? dto.memorySummary.trim() : '',
       memoryFacts,
@@ -200,6 +235,7 @@ export class MuseChatService {
     let status: string | undefined;
     let homeLocation: string | undefined;
     let calledRecommend = false;
+    const wantsOutfit = asksForOutfit(message);
     let finalText = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -276,6 +312,7 @@ export class MuseChatService {
       // Nudge the model to finish with Muse recommend when it only gathered context.
       if (
         round >= 1 &&
+        wantsOutfit &&
         !calledRecommend &&
         !outfit &&
         session.wardrobe.length > 0
@@ -292,7 +329,13 @@ export class MuseChatService {
     }
 
     // Completion fallback: still Muse engine only — never LLM-fabricated items.
-    if (!outfit && !travel && session.wardrobe.length > 0 && !calledRecommend) {
+    if (
+      wantsOutfit &&
+      !outfit &&
+      !travel &&
+      session.wardrobe.length > 0 &&
+      !calledRecommend
+    ) {
       const execution = await executeAgentTool({
         name: 'recommend_outfits',
         args: {
@@ -337,7 +380,8 @@ export class MuseChatService {
         summary: session.memorySummary ?? '',
         facts: session.memoryFacts ?? [],
       },
-      homeLocation: homeLocation ?? session.location,
+      // Only when they set it now. The app adds it to their places.
+      homeLocation,
     };
   }
 
@@ -463,8 +507,10 @@ export class MuseChatService {
         ? weather.condition
         : null;
     const memoryFacts = (session.memoryFacts ?? []).slice(-20);
+    const today = localToday(session.context.today);
     const grounding = [
       'Session grounding (authoritative — do not invent other cities or temps):',
+      `- Today is ${weekday(today)}, ${today}. Use it to work out dates like "Saturday".`,
       session.location
         ? `- User home location: ${session.location}`
         : '- User home location: unknown (ask briefly if weather matters)',
@@ -526,12 +572,10 @@ export class MuseChatService {
   /** Preferred model first, then lighter/alternate pools for 503 capacity spikes. */
   private geminiModelCandidates(preferred: string): string[] {
     const fallbacks = [
-      'gemini-2.0-flash-lite',
-      'gemini-2.0-flash',
       'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
       'gemini-flash-latest',
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-flash',
     ];
     return [preferred, ...fallbacks.filter((model) => model !== preferred)];
   }
@@ -569,7 +613,8 @@ export class MuseChatService {
       tool_config: { function_calling_config: { mode: 'AUTO' } },
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 512,
+        // Newer models also count their thinking here.
+        maxOutputTokens: 2048,
       },
     });
 
@@ -613,6 +658,9 @@ export class MuseChatService {
         this.logger.warn(
           `Gemini ${model} ${response.status}: ${message}${transient ? ' — retry/fallback' : ''}`,
         );
+
+        // Google has shut this model down. The next one may still be there.
+        if (response.status === 404) break;
 
         if (!transient) {
           throw new ServiceUnavailableException(message);
