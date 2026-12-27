@@ -4,7 +4,7 @@ import {
   executeAgentTool,
   validateRecentOutfits,
 } from './muse-agent.tools';
-import { MuseChatService } from './muse-chat.service';
+import { asksForOutfit, MuseChatService } from './muse-chat.service';
 import { MuseHttpClient, MuseRecommendResult } from './muse-http.client';
 import { WeatherClient } from './weather.client';
 
@@ -176,5 +176,158 @@ describe('MuseChatService', () => {
     // top-worn has penalty 0.30; top-older and top-fresh both have 0 penalty,
     // and tie-break picks never-worn top-fresh (15) over top-older (10).
     expect(result.outfitPayload?.outfit.roles.top).toBe('top-fresh');
+  });
+});
+
+describe('what Muse chat sends back', () => {
+  const wardrobe = [
+    { id: 't', category: 'tops', subcategory: 'shirt' },
+    { id: 'b', category: 'bottoms', subcategory: 'jeans' },
+  ];
+  const outfit = {
+    status: 'ok',
+    recommendation_id: 'r',
+    recommendations: [
+      { outfit_id: 'o', items: ['t', 'b'], roles: {}, score: 0.9, reasons: [] },
+    ],
+  };
+  const places: Record<string, number> = { Beirut: 18, Paris: 4 };
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  /** Gemini gives these answers in turn. A number is an error status. */
+  function chat(
+    message: string,
+    answers: Array<number | { text?: string; call?: [string, object] }>,
+  ) {
+    const asked: string[] = [];
+    global.fetch = ((url: string) => {
+      asked.push(/models\/([^:]+):/.exec(url)?.[1] ?? '');
+      const next = answers.shift() ?? { text: 'Done.' };
+      const status = typeof next === 'number' ? next : 200;
+      const part =
+        typeof next === 'number'
+          ? {}
+          : next.call
+            ? { functionCall: { name: next.call[0], args: next.call[1] } }
+            : { text: next.text };
+      return Promise.resolve({
+        ok: status === 200,
+        status,
+        json: () =>
+          Promise.resolve(
+            status === 200
+              ? { candidates: [{ content: { parts: [part] } }] }
+              : { error: { message: 'This model is not found' } },
+          ),
+      });
+    }) as unknown as typeof fetch;
+    const recommend = jest
+      .fn<Promise<unknown>, [Record<string, unknown>]>()
+      .mockResolvedValue(outfit);
+    const lookup = jest
+      .fn<Promise<unknown>, [{ location?: string; date?: string }]>()
+      .mockImplementation(({ location = 'Beirut', date }) =>
+        Promise.resolve({
+          source: 'open-meteo',
+          location,
+          temperature_c: places[location] + (date ? 1 : 0),
+          condition: 'clear',
+        }),
+      );
+    const service = new MuseChatService(
+      { get: (key: string) => (key === 'GEMINI_API_KEY' ? 'k' : '') } as never,
+      { recommend } as unknown as MuseHttpClient,
+      { lookup } as unknown as WeatherClient,
+    );
+    return service
+      .chat({
+        userId: 'me',
+        message,
+        history: [],
+        wardrobe,
+        location: 'Beirut',
+        context: { today: '2026-12-27' },
+      })
+      .then((reply) => ({ reply, asked, recommend, lookup }));
+  }
+
+  it('sends no home city unless the user just set one', async () => {
+    const plain = await chat('Do loafers go with jeans?', [{ text: 'Yes.' }]);
+    expect(plain.reply.homeLocation).toBeUndefined();
+    const moved = await chat('I live in Paris now', [
+      { call: ['set_home_location', { city: 'Paris' }] },
+      { text: 'Saved.' },
+    ]);
+    expect(moved.reply.homeLocation).toBe('Paris');
+  });
+
+  it('adds an outfit only when one was asked for', async () => {
+    const thanks = await chat('Thank you, I love it!', [{ text: 'Enjoy!' }]);
+    expect(thanks.reply.outfit).toBeUndefined();
+    expect(thanks.recommend).not.toHaveBeenCalled();
+    const asked = await chat('What should I wear today?', [{ text: 'This.' }]);
+    expect(asked.reply.outfit?.outfit.outfit_id).toBe('o');
+  });
+
+  it('tells a request for an outfit from other messages', () => {
+    for (const text of [
+      'What should I wear today?',
+      'Suggest an outfit for formal with this weather',
+      'Dress me for the weather at Home',
+      'Show me another look',
+      'Outfit for a wedding',
+      'Can I wear white to it?',
+    ]) {
+      expect(asksForOutfit(text)).toBe(true);
+    }
+    for (const text of [
+      'thank you',
+      'I love this outfit',
+      'Do loafers go with jeans',
+      'hi',
+    ]) {
+      expect(asksForOutfit(text)).toBe(false);
+    }
+  });
+
+  it('moves on when Google has shut a model down', async () => {
+    const { reply, asked } = await chat('Do loafers go with jeans?', [
+      404,
+      { text: 'Yes.' },
+    ]);
+    expect(reply.text).toBe('Yes.');
+    expect(asked).toEqual([
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+    ]);
+  });
+
+  it('dresses for the trip but keeps the weather at home', async () => {
+    const { reply, recommend, lookup } = await chat(
+      'What should I wear in Paris on Friday?',
+      [
+        {
+          call: ['get_weather', { location: 'Paris', date: '2027-01-01' }],
+        },
+        { call: ['recommend_outfits', {}] },
+        { text: 'A coat.' },
+      ],
+    );
+    expect(lookup.mock.calls[1][0]).toMatchObject({
+      location: 'Paris',
+      date: '2027-01-01',
+    });
+    expect(recommend.mock.calls[0][0].weather).toEqual({
+      temperature_c: 5,
+      condition: 'clear',
+    });
+    expect(reply.context?.weather).toEqual({
+      temperature_c: 18,
+      condition: 'clear',
+    });
+    expect(reply.context?.location).toBe('Beirut');
   });
 });

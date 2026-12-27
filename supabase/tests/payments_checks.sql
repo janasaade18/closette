@@ -1,4 +1,4 @@
--- Run after 20261225_payments.sql. Creates its own people, brands and products,
+-- Run after 20261225_payments.sql and 20261229_report_missing_orders.sql. Creates its own people, brands and products,
 -- walks orders from checkout to payout and refund, then rolls everything back.
 
 begin;
@@ -230,6 +230,13 @@ begin
   perform pay_check.must_fail('nobody cancels', format('select public.begin_refund(null, %L)', o), 'order_not_found');
   perform pay_check.must_fail('a stranger cancels', format('select public.begin_refund(%L, %L)', other, o), 'order_not_found');
   perform pay_check.must_fail('another brand cancels', format('select public.begin_refund(%L, %L)', rival, o), 'order_not_found');
+  -- It never arrived: the shopper can say so before it is marked delivered.
+  perform pay_check.act_as(other);
+  perform pay_check.must_fail('someone else says it never arrived', format($q$select public.report_order_problem(%L, 'Never arrived')$q$, o), 'problem_not_allowed');
+  perform pay_check.act_as(shopper);
+  perform public.report_order_problem(o, 'Never arrived');
+  perform pay_check.act_as(boss);
+  perform public.admin_release_problem(o);
   perform pay_check.act_as(seller);
   update public.product_orders set status = 'delivered' where id = o;
   perform pay_check.as_owner();

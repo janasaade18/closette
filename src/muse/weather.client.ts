@@ -42,6 +42,8 @@ export class WeatherClient {
     location?: string;
     latitude?: number;
     longitude?: number;
+    /** YYYY-MM-DD. That day's forecast instead of the weather now. */
+    date?: string;
   }): Promise<WeatherSnapshot> {
     let latitude = input.latitude;
     let longitude = input.longitude;
@@ -70,7 +72,14 @@ export class WeatherClient {
       const url = new URL('https://api.open-meteo.com/v1/forecast');
       url.searchParams.set('latitude', String(latitude));
       url.searchParams.set('longitude', String(longitude));
-      url.searchParams.set('current', 'temperature_2m,weather_code');
+      if (input.date) {
+        url.searchParams.set('daily', 'temperature_2m_max,weather_code');
+        url.searchParams.set('start_date', input.date);
+        url.searchParams.set('end_date', input.date);
+        url.searchParams.set('timezone', 'auto');
+      } else {
+        url.searchParams.set('current', 'temperature_2m,weather_code');
+      }
       const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
       if (!response.ok) {
         return {
@@ -78,13 +87,21 @@ export class WeatherClient {
           location: place,
           latitude,
           longitude,
-          reason: `Weather HTTP ${response.status}`,
+          reason: input.date
+            ? `No forecast for ${input.date} yet.`
+            : `Weather HTTP ${response.status}`,
         };
       }
       const json = (await response.json()) as {
         current?: { temperature_2m?: number; weather_code?: number };
+        daily?: {
+          temperature_2m_max?: Array<number | null>;
+          weather_code?: Array<number | null>;
+        };
       };
-      const temperature_c = json.current?.temperature_2m;
+      const temperature_c = input.date
+        ? json.daily?.temperature_2m_max?.[0]
+        : json.current?.temperature_2m;
       if (
         typeof temperature_c !== 'number' ||
         !Number.isFinite(temperature_c)
@@ -94,10 +111,16 @@ export class WeatherClient {
           location: place,
           latitude,
           longitude,
-          reason: 'No current temperature from Open-Meteo.',
+          reason: input.date
+            ? `No forecast for ${input.date} yet.`
+            : 'No current temperature from Open-Meteo.',
         };
       }
-      const condition = weatherCodeToCondition(json.current?.weather_code);
+      const condition = weatherCodeToCondition(
+        (input.date
+          ? json.daily?.weather_code?.[0]
+          : json.current?.weather_code) ?? undefined,
+      );
       return {
         temperature_c: Math.round(temperature_c),
         ...(condition ? { condition } : {}),

@@ -1,7 +1,11 @@
 import type { SupabaseService } from '../supabase/supabase.service';
 import * as lookImage from './look-image';
 import type { ResolvedPiece } from './tryon-plan';
-import { BOTH_OFFLINE_MESSAGE, TryOnService } from './tryon.service';
+import {
+  BOTH_OFFLINE_MESSAGE,
+  currentPrice,
+  TryOnService,
+} from './tryon.service';
 import {
   TryOnWorkerClient,
   TryOnWorkerError,
@@ -377,5 +381,21 @@ describe('TryOnService worker failover', () => {
     expect(saved.engine).toBe('catvton');
     expect(selectMock).not.toHaveBeenCalled();
     expect(stepMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('currentPrice', () => {
+  const row = {
+    price: '100',
+    sale_price: '80',
+    sale_starts_at: '2026-12-20T00:00:00Z',
+    sale_ends_at: '2026-12-25T00:00:00Z',
+  };
+
+  it('is the sale price only while the sale runs', () => {
+    expect(currentPrice(row, Date.parse('2026-12-22T00:00:00Z'))).toBe(80);
+    expect(currentPrice(row, Date.parse('2026-12-26T00:00:00Z'))).toBe(100);
+    expect(currentPrice({ ...row, sale_price: null })).toBe(100);
+    expect(currentPrice({ ...row, price: null })).toBeNull();
   });
 });

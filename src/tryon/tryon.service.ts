@@ -117,6 +117,27 @@ function titleCase(value: string) {
     .join(' ');
 }
 
+/** What the shop charges now: the sale price while the sale runs. */
+export function currentPrice(
+  row: {
+    price: number | string | null;
+    sale_price: number | string | null;
+    sale_starts_at: string | null;
+    sale_ends_at: string | null;
+  },
+  now = Date.now(),
+): number | null {
+  const price = row.price == null ? null : Number(row.price);
+  if (row.sale_price == null || !row.sale_starts_at || !row.sale_ends_at) {
+    return price;
+  }
+  const sale = Number(row.sale_price);
+  const running =
+    now >= Date.parse(row.sale_starts_at) &&
+    now <= Date.parse(row.sale_ends_at);
+  return running && price != null && sale > 0 && sale < price ? sale : price;
+}
+
 @Injectable()
 export class TryOnService implements OnModuleInit {
   private readonly logger = new Logger(TryOnService.name);
@@ -705,7 +726,7 @@ export class TryOnService implements OnModuleInit {
       const { data, error } = await this.client
         .from('brand_products')
         .select(
-          'id, name, category, image_path, price, brand_id, is_active, photo_status, brands!inner(name, is_active)',
+          'id, name, category, image_path, price, sale_price, sale_starts_at, sale_ends_at, brand_id, is_active, hidden_by_admin, photo_status, brands!inner(name, is_active)',
         )
         .in('id', shopIds);
       if (error) {
@@ -717,8 +738,12 @@ export class TryOnService implements OnModuleInit {
         category: string | null;
         image_path: string | null;
         price: number | string | null;
+        sale_price: number | string | null;
+        sale_starts_at: string | null;
+        sale_ends_at: string | null;
         brand_id: string;
         is_active: boolean;
+        hidden_by_admin: boolean;
         photo_status: string;
         brands:
           | { name: string; is_active: boolean }
@@ -729,6 +754,7 @@ export class TryOnService implements OnModuleInit {
         const brand = Array.isArray(row.brands) ? row.brands[0] : row.brands;
         if (
           !row.is_active ||
+          row.hidden_by_admin ||
           row.photo_status !== 'approved' ||
           !brand?.is_active
         ) {
@@ -757,7 +783,7 @@ export class TryOnService implements OnModuleInit {
             .getPublicUrl(row.image_path).data.publicUrl,
           brandId: row.brand_id,
           brandName: brand.name,
-          price: row.price == null ? null : Number(row.price),
+          price: currentPrice(row),
         });
       }
     }

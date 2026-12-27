@@ -153,7 +153,7 @@ export const AGENT_TOOL_DECLARATIONS = [
   {
     name: 'get_weather',
     description:
-      'Fetch live weather. Omit location to use the user home city from the session. Only pass location when the user explicitly named a different city for a trip. Never invent famous cities.',
+      'Fetch the weather. Omit location to use the user home city from the session. Only pass location when the user explicitly named a different city for a trip. Pass date when they asked about another day. Never invent famous cities.',
     parameters: {
       type: 'object',
       properties: {
@@ -161,6 +161,11 @@ export const AGENT_TOOL_DECLARATIONS = [
           type: 'string',
           description:
             'Only a city the user just named (trip/destination). Leave empty for home weather.',
+        },
+        date: {
+          type: 'string',
+          description:
+            'YYYY-MM-DD, up to 15 days ahead. Leave empty for right now.',
         },
         latitude: { type: 'number' },
         longitude: { type: 'number' },
@@ -330,6 +335,10 @@ export type AgentSession = {
   longitude?: number;
   /** Latest user utterance — used to allow travel-city weather overrides. */
   latestUserMessage?: string;
+  /** Everything the user wrote in this chat, for the same check. */
+  userWords?: string;
+  /** Weather for a trip or another day. Used for this reply's outfit only. */
+  plannedWeather?: { temperature_c: number; condition?: string };
   memorySummary?: string;
   memoryFacts?: string[];
   recentOutfits?: RecentOutfitEntry[];
@@ -521,11 +530,19 @@ export async function executeAgentTool(input: {
       const requested =
         typeof args.location === 'string' ? args.location.trim() : '';
       const place = resolveWeatherPlace(requested, session);
+      const home = session.location?.trim();
+      const isHome = !home || place === home;
+      const date =
+        typeof args.date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.date.trim())
+          ? args.date.trim()
+          : undefined;
       const snapshot = await weather.lookup({
         location: place,
-        latitude: typeof args.latitude === 'number' ? args.latitude : undefined,
-        longitude:
-          typeof args.longitude === 'number' ? args.longitude : undefined,
+        // The home city's own pin, when there is one.
+        latitude: isHome ? session.latitude : undefined,
+        longitude: isHome ? session.longitude : undefined,
+        date,
       });
       if (snapshot.location && snapshot.source === 'open-meteo' && !requested) {
         session.location = snapshot.location;
@@ -538,6 +555,10 @@ export async function executeAgentTool(input: {
               ...(snapshot.condition ? { condition: snapshot.condition } : {}),
             }
           : undefined;
+      // Another city or day dresses this reply only. The weather shown in the
+      // app, and used after this, stays the one at home now.
+      const planned = !isHome || Boolean(date);
+      if (planned) session.plannedWeather = weatherPatch;
       return {
         name,
         response: {
@@ -549,12 +570,14 @@ export async function executeAgentTool(input: {
               ? 'Live weather — do not invent different temps or cities.'
               : 'Live weather unavailable — do not invent rain/sun; ask the user or style without claiming current weather.',
         },
-        contextPatch: weatherPatch
-          ? {
-              location: session.location ?? place,
-              weather: weatherPatch,
-            }
-          : { location: session.location ?? place },
+        contextPatch: planned
+          ? undefined
+          : weatherPatch
+            ? {
+                location: session.location ?? place,
+                weather: weatherPatch,
+              }
+            : { location: session.location ?? place },
       };
     }
     case 'swap_piece': {
@@ -911,10 +934,11 @@ export async function executeAgentTool(input: {
           ? asStringArray(session.context.lastOutfitItemIds)
           : []),
       ]);
-      const weatherCtx =
-        typeof session.context.weather === 'object' && session.context.weather
+      const weatherCtx: Record<string, unknown> =
+        session.plannedWeather ??
+        (typeof session.context.weather === 'object' && session.context.weather
           ? (session.context.weather as Record<string, unknown>)
-          : {};
+          : {});
       // Prefer grounded session weather over model-invented temps/cities.
       const temperature_c =
         typeof weatherCtx.temperature_c === 'number'
@@ -976,7 +1000,7 @@ export async function executeAgentTool(input: {
       const contextPatch: Record<string, unknown> = {
         occasion: body.occasion,
         occasionLabel: formatOccasionLabel(String(body.occasion)),
-        weather: body.weather,
+        ...(session.plannedWeather ? {} : { weather: body.weather }),
         lastOutfitItemIds: picked?.items ?? [],
       };
 
@@ -1184,7 +1208,7 @@ function pickOutfit(result: MuseRecommendResult, avoided: Set<string>) {
 
 /**
  * Home location wins unless the model asks for a city that the user actually named
- * in their latest message (trip / destination).
+ * in this chat (trip / destination).
  */
 function resolveWeatherPlace(
   requested: string,
@@ -1201,7 +1225,11 @@ function resolveWeatherPlace(
     return home;
   }
 
-  const message = (session.latestUserMessage ?? '').toLowerCase();
+  const message = (
+    session.userWords ??
+    session.latestUserMessage ??
+    ''
+  ).toLowerCase();
   const cityToken = reqNorm.split(',')[0]?.trim() ?? reqNorm;
   if (cityToken.length >= 3 && message.includes(cityToken)) {
     return requested;

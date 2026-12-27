@@ -1,5 +1,6 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'net';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
@@ -12,7 +13,10 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 setDefaultAutoSelectFamilyAttemptTimeout(2500);
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // A chat message carries the whole closet and the shop. The default is 100 KB.
+  app.useBodyParser('json', { limit: '4mb' });
 
   app.enableCors();
 
