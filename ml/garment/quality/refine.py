@@ -27,6 +27,7 @@ from quality import compose
 from quality.cutout import crop_to_alpha
 
 SOURCE_MAX_SIDE = 1600
+CROP_PADDING = 0.06
 SOURCE_MARGIN = 0.35  # of the piece, kept around it so cut-off parts can come back
 PREVIEW_MAX_SIDE = 1024
 MAX_STROKES = 300
@@ -160,7 +161,12 @@ class CutoutEditor:
     def preview(self, source: bytes, strokes: list[Stroke], *, has_photo: bool) -> Image.Image:
         """The whole frame, not cropped, so it lies exactly on the photo."""
         canvas = self._canvas(source, has_photo, PREVIEW_MAX_SIDE)
-        return compose.to_rgba(_clean(canvas, canvas.draw(strokes)), canvas.draw(strokes))
+        alpha = _without_dust(canvas.automatic, canvas.draw(strokes))
+        return compose.to_rgba(_clean(canvas, alpha), alpha)
+
+    def cropped(self, source: bytes, strokes: list[Stroke], *, has_photo: bool) -> Image.Image:
+        """The preview the way the closet will show it, to choose its size."""
+        return crop_to_alpha(self.preview(source, strokes, has_photo=has_photo), pad_ratio=CROP_PADDING)
 
     def photo(self, source: bytes, *, has_photo: bool) -> Image.Image | None:
         if not has_photo:
@@ -175,11 +181,12 @@ class CutoutEditor:
         # decide differently, and what is saved must be what the user saw.
         small = self._canvas(source, has_photo, PREVIEW_MAX_SIDE)
         alpha = _enlarge(small.automatic, small.draw(strokes), canvas.automatic)
+        alpha = _without_dust(canvas.automatic, alpha)
         alpha[alpha < 0.04] = 0.0
         if int((alpha >= 0.5).sum()) < 0.0005 * alpha.size:
             raise NothingLeft
         cutout = compose.to_rgba(_clean(canvas, alpha), alpha)
-        return crop_to_alpha(cutout, pad_ratio=0.06), changed_share(canvas.automatic, alpha)
+        return crop_to_alpha(cutout, pad_ratio=CROP_PADDING), changed_share(canvas.automatic, alpha)
 
 
 def _read_source(source: bytes, max_side: int) -> Image.Image:
@@ -195,6 +202,11 @@ def _read_source(source: bytes, max_side: int) -> Image.Image:
     rgb = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
     rgb.putalpha(image.getchannel("A").resize(size, Image.Resampling.BILINEAR))
     return rgb
+
+
+def _without_dust(automatic: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Without specks, but a small part the user brought back stays."""
+    return compose.drop_dust(alpha, spare=alpha > automatic + 0.1)
 
 
 def _enlarge(automatic: np.ndarray, drawn: np.ndarray, full: np.ndarray) -> np.ndarray:

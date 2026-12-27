@@ -202,6 +202,7 @@ def prepare_save(type_pipeline, image: Image.Image, *, known: dict | None = None
             garment_core=core,
             foreground=foreground,
             footwear=kind == "footwear",
+            jewelry=kind == "jewelry",
         )
     except CutoutFailed as error:
         log(f"No cutout: {error}")

@@ -134,6 +134,31 @@ def label_components(binary: np.ndarray) -> tuple[np.ndarray, int]:
     return labels, len(numbers)
 
 
+# Of the largest piece. A lace end or a loose button is larger than this.
+DUST = 0.003
+
+
+def drop_dust(alpha: np.ndarray, spare: np.ndarray | None = None) -> np.ndarray:
+    """The cutout without tiny loose specks.
+
+    A speck far from a dress is hard to see, but the crop has to include it, and
+    then the dress shows at half its size on every outfit. Pieces that touch
+    `spare` stay, whatever their size.
+    """
+    labels, count = label_components(alpha > 0.04)
+    if count < 2:
+        return alpha
+    weights = np.bincount(labels.ravel(), weights=alpha.ravel(), minlength=count + 1)
+    weights[0] = 0.0
+    dust = weights < DUST * weights.max()
+    dust[0] = False
+    if spare is not None and spare.any():
+        dust[np.unique(labels[spare])] = False
+    if not dust.any():
+        return alpha
+    return np.where(dust[labels], 0.0, alpha).astype(alpha.dtype)
+
+
 # Two shoes of a pair: similar size (one may be seen side-on) and similar colours.
 PAIR_SIZE_RATIO = 0.4
 PAIR_COLOUR_GAP = 0.15

@@ -236,6 +236,22 @@ class CutoutTests(unittest.TestCase):
         self.assertEqual(result.method, "segformer-outline")
 
 
+class DustTests(unittest.TestCase):
+    def test_specks_go_and_parts_stay(self):
+        alpha = np.zeros((300, 300), dtype=np.float32)
+        alpha[50:250, 50:150] = 1.0  # a dress
+        alpha[20:30, 80:92] = 1.0  # its loose strap end
+        alpha[100:104, 280:283] = 0.6  # a speck
+        cleaned = compose.drop_dust(alpha)
+        self.assertEqual(float(cleaned[100:104, 280:283].max()), 0.0)
+        np.testing.assert_array_equal(cleaned[:, :200], alpha[:, :200])
+
+    def test_two_earrings_both_stay(self):
+        alpha = np.zeros((100, 100), dtype=np.float32)
+        alpha[10:20, 10:20] = alpha[10:20, 60:69] = 1.0
+        np.testing.assert_array_equal(compose.drop_dust(alpha), alpha)
+
+
 class RedSandalsTests(unittest.TestCase):
     """SegFormer read two red sandals as "top" and "bag" with a speck of "shoe"."""
 

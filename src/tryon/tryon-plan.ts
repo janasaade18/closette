@@ -144,7 +144,7 @@ export function orderForTryOn<T extends { slot: TryOnSlot }>(
  * fixed piece would still get the old try-on picture.
  */
 function pictureVersion(piece: ResolvedPiece): string {
-  return /\?v=[\w-]+$/.exec(piece.imageUrl ?? '')?.[0] ?? '';
+  return /\?v=[\w-]+/.exec(piece.imageUrl ?? '')?.[0] ?? '';
 }
 
 /**

@@ -25,7 +25,7 @@ import { SupabaseUserGuard } from '../common/guards/supabase-user.guard';
 import { AppearanceService } from './appearance.service';
 import { CutoutService } from './cutout.service';
 import { AnalyzeAppearanceDto } from './dto/analyze-appearance.dto';
-import { FixCutoutDto } from './dto/fix-cutout.dto';
+import { PreviewCutoutDto, SaveCutoutDto } from './dto/fix-cutout.dto';
 import { SaveGarmentDto } from './dto/save-garment.dto';
 import { GarmentsService } from './garments.service';
 import { LightingService } from './lighting.service';
@@ -179,9 +179,14 @@ export class GarmentsController {
   previewCutout(
     @Req() request: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: FixCutoutDto,
+    @Body() dto: PreviewCutoutDto,
   ) {
-    return this.cutoutService.preview(id, request.userId, dto.strokes);
+    return this.cutoutService.preview(
+      id,
+      request.userId,
+      dto.strokes,
+      dto.cropped,
+    );
   }
 
   @Put(':id/cutout')
@@ -195,8 +200,8 @@ export class GarmentsController {
   saveCutout(
     @Req() request: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: FixCutoutDto,
+    @Body() dto: SaveCutoutDto,
   ) {
-    return this.cutoutService.save(id, request.userId, dto.strokes);
+    return this.cutoutService.save(id, request.userId, dto.strokes, dto.zoom);
   }
 }

@@ -255,6 +255,7 @@ def create_app(pipeline: GarmentPipeline | None = None, person_detector=None) ->
         `source` is the photo with the automatic cutout as its transparency
         (`source_base64` from save-prep), or the cutout alone with has_photo=false.
         want=open: the photo and the cutout, to start. preview: the cutout.
+        cropped: the cutout the way the closet shows it.
         final: the finished closet file and how much was changed.
         """
         data = await source.read(MAX_IMAGE_BYTES + 1)
@@ -421,6 +422,8 @@ def _cutout_edit(editor: CutoutEditor, source: bytes, strokes: str, has_photo: b
         cutout, changed = editor.final(source, drawn, has_photo=has_photo)
         data, mime = encode_cutout(cutout)
         return {"cutout_base64": base64.b64encode(data).decode("ascii"), "cutout_mime": mime, "changed": changed}
+    if want == "cropped":
+        return {"cutout": _data_uri(editor.cropped(source, drawn, has_photo=has_photo))}
     preview = editor.preview(source, drawn, has_photo=has_photo)
     result = {"cutout": _data_uri(preview), "width": preview.width, "height": preview.height}
     if want == "open":

@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsIn,
   IsNumber,
+  IsOptional,
   Max,
   Min,
   ValidateNested,
@@ -49,4 +50,27 @@ export class FixCutoutDto {
   @ValidateNested({ each: true })
   @Type(() => CutoutStrokeDto)
   strokes!: CutoutStrokeDto[];
+}
+
+export class PreviewCutoutDto extends FixCutoutDto {
+  @ApiPropertyOptional({
+    description: 'Crop it the way the closet shows it, to choose its size',
+  })
+  @IsOptional()
+  @IsBoolean()
+  cropped?: boolean;
+}
+
+export class SaveCutoutDto extends FixCutoutDto {
+  @ApiPropertyOptional({
+    description:
+      'How large the piece shows on outfits. 1 is the normal size. Without it, the size stays as it is.',
+    minimum: 0.5,
+    maximum: 2.5,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.5)
+  @Max(2.5)
+  zoom?: number;
 }

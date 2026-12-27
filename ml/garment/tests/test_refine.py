@@ -98,6 +98,22 @@ class RefineTest(unittest.TestCase):
         self.assertEqual(int(solid[290:, 255 - self.left :].sum()), 0)
         self.assertGreater(solid[60:340, 120 - self.left : 236 - self.left].mean(), 0.98)
 
+    def test_a_far_speck_does_not_shrink_the_piece(self) -> None:
+        # 12 px of dust next to a white dress made it half as wide everywhere.
+        with_speck = self.bag.copy()
+        with_speck[250:256, 330:332] = 1.0
+        source = make_source(self.photo, with_speck)
+        cutout, _ = self.editor.final(source, [], has_photo=True)
+        clean, _ = self.editor.final(self.source, [], has_photo=True)
+        self.assertEqual(cutout.size, clean.size)
+        self.assertEqual(self.editor.cropped(source, [], has_photo=True).size, clean.size)
+
+    def test_a_small_part_that_was_brought_back_stays(self) -> None:
+        dot = [stroke("keep", [self.at(320, 150)], size=0.02, smart=False)]
+        cutout, _ = self.editor.final(self.source, read_strokes(dot), has_photo=True)
+        clean, _ = self.editor.final(self.source, [], has_photo=True)
+        self.assertGreater(cutout.height, clean.height + 30)
+
     def test_what_is_saved_is_what_was_shown(self) -> None:
         # A phone photo is larger than the preview. The strokes used to be drawn
         # again at full size, which left bits the user had seen disappear.

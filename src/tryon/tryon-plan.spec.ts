@@ -125,6 +125,8 @@ describe('tryon-plan', () => {
     expect(look(url)).toEqual(look(null));
     expect(look(`${url}?v=a1`)).not.toEqual(look(url));
     expect(look(`${url}?v=a1`)).not.toEqual(look(`${url}?v=a2`));
+    // The size on the outfit board doesn't change how it is worn.
+    expect(look(`${url}?v=a1&z=1.5`)).toEqual(look(`${url}?v=a1`));
   });
 
   it('builds a model-independent outfit signature sensitive to photo and garments', () => {
