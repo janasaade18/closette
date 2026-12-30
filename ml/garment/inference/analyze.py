@@ -21,6 +21,10 @@ from PIL import Image
 
 from quality.lighting import score_lighting
 
+# Brightness spread. Below this the frame is one flat dark or white area, and
+# the models would only guess at what is in it.
+CAN_SEE_STD = 12.0
+
 COLOR_PATTERN_DIR = Path(__file__).resolve().parents[1] / "color_pattern"
 
 
@@ -43,7 +47,9 @@ def color_pattern_module() -> ModuleType:
 def analyze_photo(type_pipeline, photo: Image.Image, *, k: int = 6, include_embedding: bool = False) -> dict:
     """Lighting gate, then type, then appearance on the type's box and mask.
 
-    Raises BadLighting when the photo should be retaken. A failure in the
+    Raises BadLighting when the photo should be retaken. A badly lit photo with
+    no clothing in it is refused for that instead: better light won't turn a
+    laptop into a shirt. A failure in the
     appearance step does not throw away the type: it comes back as
     appearance.status "failed" next to a normal type result.
     """
@@ -51,10 +57,13 @@ def analyze_photo(type_pipeline, photo: Image.Image, *, k: int = 6, include_embe
     rgb = photo.convert("RGB")
 
     lighting = score_lighting(rgb)
-    if not lighting["ok"]:
-        raise BadLighting(lighting)
-
-    typed = type_pipeline.predict_image(rgb, include_embedding=include_embedding, include_mask=True)
+    if lighting["ok"]:
+        typed = type_pipeline.predict_image(rgb, include_embedding=include_embedding, include_mask=True)
+    else:
+        can_see = lighting["metrics"].get("std_luma", 0.0) >= CAN_SEE_STD
+        typed = type_pipeline.refuse_unlit(rgb) if can_see else None
+        if typed is None:
+            raise BadLighting(lighting)
     type_ms = (time.perf_counter() - started) * 1000
 
     cp = color_pattern_module()

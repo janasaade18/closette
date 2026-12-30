@@ -141,6 +141,36 @@ class GarmentPipeline:
         full = self._full_scores(image)
         return full is not None and full.not_clothing >= NOT_CLOTHING_SHARE
 
+    def refuse_unlit(self, image: Image.Image) -> dict | None:
+        """The refusal for a badly lit photo with no clothing in it, else None.
+
+        A laptop in a dark room used to get "retake in better light". The photo
+        is too poor to name a piece, so this only answers when nothing speaks
+        for clothing. None means there may be a piece, and light would help.
+        """
+        started = time.perf_counter()
+        try:
+            scores = self.classifier.predict(image)
+        except Exception as exc:
+            raise ModelError("The classifier failed to score this image.") from exc
+        if self._top(scores)[1] >= KNOWN_PIECE_SCORE:
+            return None
+        reason, segmenter_name = None, None
+        if scores.not_clothing >= NOT_CLOTHING_SHARE:
+            reason = "not_clothing"
+        else:
+            localization, segmenter_ran = self._localize(image)
+            segmenter_name = getattr(self.segmenter, "name", None) if segmenter_ran else None
+            if localization is not None:
+                nothing = is_faint(localization.foreground)
+            else:
+                nothing = segmenter_ran and find_plain_item(image) is None
+            if nothing:
+                reason = "no_garment"
+        if reason is None:
+            return None
+        return self._blank(reason, segmenter_name, (time.perf_counter() - started) * 1000)
+
     def _localize(self, image: Image.Image):
         """Return the localization and whether the segmenter actually ran."""
         if self.segmenter is None:
