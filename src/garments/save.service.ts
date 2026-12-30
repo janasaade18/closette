@@ -70,7 +70,7 @@ type PreparePayload = {
 
 const REFUSED: Record<string, string | undefined> = {
   not_clothing:
-    'This doesn’t look like clothing. Photograph one piece, laid flat or on a hanger.',
+    'Haha, very funny. There’s no garment in this photo.',
   not_supported: 'Closette doesn’t add rings. Necklaces and earrings work.',
 };
 
