@@ -102,18 +102,19 @@ class AnalyzeTest(unittest.TestCase):
         self.assertIn("too_dark", caught.exception.lighting["issues"])
 
     def test_a_laptop_in_the_dark_is_refused_for_being_a_laptop(self) -> None:
-        for thing, foreground, reason in (
-            (0.8, 0.98, "not_clothing"),
-            (0.1, 0.45, "no_garment"),
+        for known, thing, foreground, reason in (
+            (0.3, 0.8, 0.98, "not_clothing"),
+            (0.9, 0.8, 0.98, "not_clothing"),
+            (0.3, 0.1, 0.45, "no_garment"),
         ):
-            result = analyze_photo(unlit_pipeline(0.3, thing, foreground), unlit_photo())
+            result = analyze_photo(unlit_pipeline(known, thing, foreground), unlit_photo())
             self.assertFalse(result["lighting"]["ok"])
             self.assertEqual((result["status"], result["reason"]), ("unclear", reason))
             self.assertIsNone(result["subcategory"])
             self.assertEqual(result["appearance"]["garments"], [])
 
     def test_clothing_in_the_dark_still_asks_for_light(self) -> None:
-        for known, thing, foreground in ((0.7, 0.9, 0.45), (0.3, 0.1, 0.98)):
+        for known, thing, foreground in ((0.7, 0.1, 0.45), (0.3, 0.1, 0.98)):
             with self.assertRaises(BadLighting):
                 analyze_photo(unlit_pipeline(known, thing, foreground), unlit_photo())
 

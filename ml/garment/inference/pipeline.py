@@ -14,7 +14,7 @@ from PIL import Image
 
 from inference.classify import Scores, build_classifier
 from inference.contract import classification_body
-from inference.localize import Localization, SegFormerSegmenter, is_faint, lone_item_mask, padded_box
+from inference.localize import EXPECTED_LABELS, Localization, SegFormerSegmenter, is_faint, lone_item_mask, padded_box
 from inference.plain_item import find_plain_item
 from taxonomy import is_ambiguous, load_taxonomy, type_to_group
 
@@ -24,10 +24,19 @@ logger = logging.getLogger("closette.garment")
 PLAIN_ITEM_CATEGORIES = {"accessories", "footwear"}
 # Needed to name an item on a background that hides where it is.
 WHOLE_PHOTO_SCORE = 0.5
-# Above this the type model knows the piece, and nothing is refused.
+# A faint smear with a name weaker than this is refused.
 KNOWN_PIECE_SCORE = 0.5
-# Share of the score that goes to a screen, food, a pet and so on.
-NOT_CLOTHING_SHARE = 0.5
+# How much of the score goes to a screen, food, a pet and so on. At or above these
+# a photo is refused, however sure the model is of a name. Measured on real
+# photos: see docs/TAXONOMY.md.
+NOT_CLOTHING_SHARE = 0.6  # on both the crop and the whole photo
+UNSEEN_NOT_CLOTHING_SHARE = 0.5  # the same, when SegFormer saw no clothes
+PHOTO_NOT_CLOTHING_SHARE = 0.8  # on the whole photo alone, when nobody is in it
+# Share of the photo that is a person. Someone at the beach is mostly beach.
+SOMEONE = 0.03
+PERSON_LABELS = {"Hair", "Face", "Left-arm", "Right-arm", "Left-leg", "Right-leg"}
+
+PERSON_IDS = [index for index, label in EXPECTED_LABELS.items() if label in PERSON_LABELS]
 
 
 class ModelError(Exception):
@@ -83,12 +92,14 @@ class GarmentPipeline:
             scores = self.classifier.predict(crop)
         except Exception as exc:
             raise ModelError("The classifier failed to score this image.") from exc
+        # The crop shows the piece best, the whole photo what it really is.
+        full = scores if crop is image else self._full_scores(image)
         category = self._category_of(scores)
         segmenter_name = getattr(self.segmenter, "name", None) if segmenter_ran else None
         elapsed = (time.perf_counter() - started) * 1000
         if scores.not_supported and category == "accessories":
             return self._blank("not_supported", segmenter_name, elapsed)
-        if self._not_clothing(image, crop, scores, localization):
+        if self._not_clothing(scores, full, localization):
             return self._blank("not_clothing", segmenter_name, elapsed)
         # Only something SegFormer can miss counts, or any object on a table
         # would become a t-shirt. Without a box the model has to be surer.
@@ -99,9 +110,9 @@ class GarmentPipeline:
                 return self._blank("no_garment", segmenter_name, elapsed)
             bbox = [0, 0, image.width, image.height]
         if crop is not image:
-            scores = self._resolve_skirt_dress(image, scores, coarse_label, coarse_groups or set())
-            scores = self._resolve_pants_as_jumpsuit(image, scores, coarse_label)
-            scores = self._resolve_hidden_sleeves(image, scores)
+            scores = self._resolve_skirt_dress(full, scores, coarse_label, coarse_groups or set())
+            scores = self._resolve_pants_as_jumpsuit(full, scores, coarse_label)
+            scores = self._resolve_hidden_sleeves(full, scores)
 
         if localization is not None:
             whole = _whole_lone_item(localization, self._category_of(scores))
@@ -127,19 +138,24 @@ class GarmentPipeline:
             result.update(status="review", reason="low_confidence")
         return result
 
-    def _not_clothing(self, image, crop, scores: Scores, localization) -> bool:
-        """A laptop, a cat or a cup. Without this they were called boots."""
-        if self._top(scores)[1] >= KNOWN_PIECE_SCORE:
-            return False
+    def _not_clothing(self, scores: Scores, full: Scores | None, localization) -> bool:
+        """A laptop, a cat or a packet of biscuits.
+
+        The name's own score never excuses a photo. It only says which garment
+        fits best, so it can be high on something that isn't one.
+        """
         if localization is not None and is_faint(localization.foreground):
+            if self._top(scores)[1] < KNOWN_PIECE_SCORE:
+                return True
+        seen = localization is not None and localization.coarse_label is not None
+        limit = NOT_CLOTHING_SHARE if seen else UNSEEN_NOT_CLOTHING_SHARE
+        if full is None or full is scores:
+            return scores.not_clothing >= limit
+        # A tight crop can hide what the photo shows, and a wide photo can hide a
+        # small piece.
+        if min(scores.not_clothing, full.not_clothing) >= limit:
             return True
-        if scores.not_clothing < NOT_CLOTHING_SHARE:
-            return False
-        if crop is image:
-            return True
-        # The crop can hide what the photo shows, so both have to agree.
-        full = self._full_scores(image)
-        return full is not None and full.not_clothing >= NOT_CLOTHING_SHARE
+        return full.not_clothing >= PHOTO_NOT_CLOTHING_SHARE and not _has_person(localization)
 
     def refuse_unlit(self, image: Image.Image) -> dict | None:
         """The refusal for a badly lit photo with no clothing in it, else None.
@@ -153,11 +169,11 @@ class GarmentPipeline:
             scores = self.classifier.predict(image)
         except Exception as exc:
             raise ModelError("The classifier failed to score this image.") from exc
-        if self._top(scores)[1] >= KNOWN_PIECE_SCORE:
-            return None
         reason, segmenter_name = None, None
         if scores.not_clothing >= NOT_CLOTHING_SHARE:
             reason = "not_clothing"
+        elif self._top(scores)[1] >= KNOWN_PIECE_SCORE:
+            return None
         else:
             localization, segmenter_ran = self._localize(image)
             segmenter_name = getattr(self.segmenter, "name", None) if segmenter_ran else None
@@ -183,7 +199,7 @@ class GarmentPipeline:
 
     def _resolve_skirt_dress(
         self,
-        image: Image.Image,
+        full_scores: Scores | None,
         crop_scores: Scores,
         coarse_label: str | None,
         coarse_groups: set[str],
@@ -191,13 +207,12 @@ class GarmentPipeline:
         """Waist-cut skirt crops often look like dresses.
 
         1. Detect dress/skirt conflict on the crop.
-        2. Rescore the full photo.
+        2. Look at the scores of the full photo.
         3. Keep the view with stronger skirt-vs-dress evidence.
         Review is left to _decide when the pair stays within the margin.
         """
         if not self._skirt_dress_conflict(crop_scores, coarse_label, coarse_groups):
             return crop_scores
-        full_scores = self._full_scores(image)
         if full_scores is None:
             return crop_scores
         return self._stronger_skirt_dress(crop_scores, full_scores, coarse_groups)
@@ -261,7 +276,7 @@ class GarmentPipeline:
 
     def _resolve_pants_as_jumpsuit(
         self,
-        image: Image.Image,
+        full_scores: Scores | None,
         crop_scores: Scores,
         coarse_label: str | None,
     ) -> Scores:
@@ -274,7 +289,6 @@ class GarmentPipeline:
         top_label, top_score = self._top(crop_scores)
         if top_label not in {"trousers", "jeans", "chinos"}:
             return crop_scores
-        full_scores = self._full_scores(image)
         if full_scores is None:
             return crop_scores
         full_label, full_score = self._top(full_scores)
@@ -283,7 +297,7 @@ class GarmentPipeline:
             return full_scores
         return crop_scores
 
-    def _resolve_hidden_sleeves(self, image: Image.Image, crop_scores: Scores) -> Scores:
+    def _resolve_hidden_sleeves(self, full_scores: Scores | None, crop_scores: Scores) -> Scores:
         """A folded t-shirt crop hides the sleeves and looks like a tank top.
 
         The full photo is used when it clearly says t-shirt.
@@ -291,7 +305,6 @@ class GarmentPipeline:
         top_label, _top_score = self._top(crop_scores)
         if top_label != "tank-top":
             return crop_scores
-        full_scores = self._full_scores(image)
         if full_scores is None:
             return crop_scores
         full_label, full_score = self._top(full_scores)
@@ -419,6 +432,12 @@ class GarmentPipeline:
                 "embedding_dim": None,
             },
         )
+
+
+def _has_person(localization: Localization | None) -> bool:
+    if localization is None or localization.label_map is None:
+        return False
+    return float(np.isin(localization.label_map, PERSON_IDS).mean()) >= SOMEONE
 
 
 def _whole_lone_item(localization: Localization, category: str | None) -> Localization | None:

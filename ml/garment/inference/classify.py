@@ -35,8 +35,9 @@ class Scores:
     # Set when the photo looks more like something Closette doesn't keep, such
     # as a ring, than like any label. Those things never become a label.
     not_supported: str | None = None
-    # How much more the photo looks like an everyday thing (a screen, food, a
-    # pet) than like any garment, 0..1.
+    # How much the photo looks like an everyday thing (a screen, food, a pet)
+    # and not like any garment, 0..1. `by_label` can't say this: its scores only
+    # compare garments with each other, so a packet of biscuits is "74% sandals".
     not_clothing: float = 0.0
 
 
@@ -51,7 +52,11 @@ class ZeroShotClassifier:
         self._texts = None
         self._prompt_rows = prompts(self.taxonomy)
         self._other_rows = list(self.taxonomy.get("not_supported", {}).items())
-        self._thing_rows = list(self.taxonomy.get("not_clothing", {}).items())
+        self._thing_rows = [
+            (group, prompt)
+            for group, found in self.taxonomy.get("not_clothing", {}).items()
+            for prompt in found
+        ]
 
     def predict(self, image: Image.Image) -> Scores:
         self._ensure()

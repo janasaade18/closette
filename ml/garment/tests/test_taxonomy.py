@@ -59,6 +59,12 @@ class TaxonomyTest(unittest.TestCase):
             else:
                 self.assertNotIn(name, direct | weak)
 
+    def test_everyday_things_are_lists_of_descriptions(self) -> None:
+        for group, found in self.taxonomy["not_clothing"].items():
+            self.assertIsInstance(found, list, group)
+            for prompt in found:
+                self.assertTrue(prompt.startswith("a photo of "), prompt)
+
     def test_mixed_dataset_labels_are_not_forced_into_one_subcategory(self) -> None:
         self.assertIsNone(map_source_label("fashionpedia", "shirt, blouse"))
         self.assertIsNone(map_source_label("fashionpedia", "top, t-shirt, sweatshirt"))
