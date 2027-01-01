@@ -1,4 +1,5 @@
 import importlib
+import os
 import sys
 import types
 from pathlib import Path
@@ -67,6 +68,9 @@ def modal_app(monkeypatch):
         concurrent=same,
         asgi_app=same,
     )
+    # Set first, so the test also puts back what modal_app.py sets.
+    monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "")
+    monkeypatch.delenv("MODAL_IMAGE_BUILDER_VERSION")
     monkeypatch.setitem(sys.modules, "modal", fake)
     monkeypatch.delitem(sys.modules, "modal_app", raising=False)
     yield importlib.import_module("modal_app")
@@ -146,3 +150,7 @@ def test_it_refuses_to_start_without_a_key(modal_app, monkeypatch):
     monkeypatch.setenv("TRYON_API_KEY", " ")
     with pytest.raises(RuntimeError, match="TRYON_API_KEY"):
         modal_app.web()
+
+
+def test_it_asks_for_an_image_builder_that_has_python_3_10(modal_app):
+    assert os.environ["MODAL_IMAGE_BUILDER_VERSION"] == "2025.06"
