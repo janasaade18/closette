@@ -19,7 +19,11 @@ import os
 import time
 from pathlib import Path
 
-import modal
+# CatVTON needs Python 3.10. New Modal accounts use image builder 2026.10, which
+# refuses it, so ask for the one before. Modal reads this when it builds.
+os.environ.setdefault("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
+
+import modal  # noqa: E402
 
 HERE = Path(__file__).parent
 SERVICE_DIR = "/opt/closette"
