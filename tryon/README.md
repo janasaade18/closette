@@ -11,6 +11,68 @@ requests to dress a person in a whole outfit:
 Each step's output photo is the next step's input. Nest caches every step, so
 changing only the jacket costs one GPU run instead of three.
 
+## Run it on Modal (cloud GPU)
+
+[Modal](https://modal.com) rents a GPU by the second. It switches on for a look
+and off 5 minutes after the last one, so nobody's laptop has to stay on. The
+free plan includes $30 of credit a month.
+
+**Before deploying**, the account owner adds a card under **Settings > Usage &
+Billing** and sets the **workspace budget to $30**. The budget counts usage
+before the credit, so $30 means Modal stops instead of charging the card.
+
+From this folder, on Windows (Command Prompt), with Python 3.10 or newer:
+
+```bat
+python -m venv .venv-modal
+.venv-modal\Scripts\activate
+set PYTHONUTF8=1
+pip install -r requirements-modal.txt
+modal setup
+```
+
+On macOS or Linux, use `source .venv-modal/bin/activate` and skip the `set` line.
+
+1. Make a key and save it on Modal. Replace `YOUR_KEY` with what the first
+   command prints:
+
+   ```bat
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   modal secret create closette-tryon TRYON_API_KEY=YOUR_KEY
+   ```
+
+2. Try one garment. The first run also installs everything on Modal and
+   downloads the model there, so it takes a while. Open `result.png` after:
+
+   ```bat
+   modal run modal_app.py --person me.jpg --garment top.png --kind upper
+   ```
+
+3. Put it online, and copy the address it prints for `web`:
+
+   ```bat
+   modal deploy modal_app.py
+   ```
+
+4. In the Nest `.env`, then restart Nest:
+
+   ```
+   TRYON_WORKER_URL=https://<workspace>--closette-tryon-web.modal.run
+   TRYON_WORKER_KEY=YOUR_KEY
+   TRYON_WORKER_TIMEOUT_MS=420000
+   ```
+
+Good to know:
+
+- `/health` shows `"asleep": true` when the GPU is off. That is normal: the next
+  look wakes it, which adds a few minutes to that look only.
+- Run `modal deploy modal_app.py` again after changing anything in this folder.
+- Warnings about Python 3.10 are expected. Keep the Modal version in
+  `requirements-modal.txt`.
+- `modal app logs closette-tryon` shows errors, `modal app stop closette-tryon`
+  turns it off.
+- **The user's photo leaves our server** and is processed on Modal.
+
 ## Free realistic try-ons (Hugging Face)
 
 No GPU and no payment card. Each garment is sent to a public copy of CatVTON on
@@ -129,6 +191,7 @@ Returns `image/png` (768 x 1024) with headers `X-Tryon-Engine`,
 | `TRYON_MODEL_VERSION` | `catvton-mix-1`, or the Space's name | Change it to invalidate Nest's cache |
 | `TRYON_API_KEY` | empty | Shared secret with Nest |
 | `TRYON_WARM_UP` | `1` | Load the model at startup |
+| `TRYON_GPU` | `L4` | Which GPU `modal deploy` asks for |
 
 ## Tests
 

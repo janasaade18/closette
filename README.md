@@ -55,8 +55,9 @@ shop, and see the whole outfit on their own full-body photo.
 1. Apply `supabase/migrations/20261221_see_it_on_me.sql`. It adds
    `users.tryon_photo_path`, the `tryon_jobs` and `tryon_cache` tables, and two
    **private** buckets: `tryon-photos` and `tryon-results`.
-2. Start the worker in `tryon/` (see `tryon/README.md`). Without a GPU, run it
-   with `TRYON_ENGINE=mock`.
+2. Start the worker in `tryon/` (see `tryon/README.md`). To run it on a
+   cloud GPU, follow "Run it on Modal" there. Without a GPU, run it with
+   `TRYON_ENGINE=mock`.
 3. Set `TRYON_WORKER_URL` (and `TRYON_WORKER_KEY` if the worker has
    `TRYON_API_KEY`) in `.env`, then start this API.
 

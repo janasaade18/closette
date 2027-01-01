@@ -1,7 +1,11 @@
 CatVTON/
 __pycache__/
-.venv/
+.venv*/
 *.png
 !tests/fixtures/*.png
 models/
 .env.worker
+# Test photos of people
+*.jpg
+*.jpeg
+*.heic

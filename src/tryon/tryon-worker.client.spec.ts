@@ -53,6 +53,29 @@ describe('TryOnWorkerClient', () => {
     });
   });
 
+  it('uses a worker whose GPU is asleep, because a look is what wakes it', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(
+        jsonResponse({
+          ok: true,
+          engine: 'catvton',
+          version: 'v1',
+          device: 'L4',
+          asleep: true,
+        }),
+      ),
+    ) as unknown as typeof fetch;
+    const client = new TryOnWorkerClient(
+      makeConfig({ TRYON_WORKER_URL: 'https://closette.modal.run' }),
+    );
+
+    await expect(client.selectWorker()).resolves.toEqual({
+      role: 'main',
+      engine: 'catvton',
+      version: 'v1',
+    });
+  });
+
   it('falls back to backup when main is offline or its model is not loaded', async () => {
     let mainState: 'offline' | 'unloaded' | 'ready' = 'offline';
 
