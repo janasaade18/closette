@@ -1,0 +1,7 @@
+# What a laptop needs to put the worker on Modal. The model itself is installed
+# on Modal's side.
+#
+# Don't upgrade modal without testing: 1.7 dropped Python 3.10, which the GPU
+# image uses for CatVTON.
+modal==1.6.4
+pillow>=10.4

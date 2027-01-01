@@ -36,6 +36,9 @@ type WorkerEndpoint = {
 /** One garment, including waiting in line for a shared GPU. */
 const DEFAULT_STEP_TIMEOUT_MS = 420_000;
 
+/** On Modal even the small server that answers /health sleeps when unused. */
+const HEALTH_TIMEOUT_MS = 20_000;
+
 export function isWorkerReady(health: WorkerHealth): boolean {
   return health.configured && health.online && health.modelLoaded !== false;
 }
@@ -103,7 +106,7 @@ export class TryOnWorkerClient {
     try {
       response = await fetch(`${target.baseUrl}/health`, {
         headers: this.headers(target),
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
       });
     } catch (error) {
       this.logger.warn(`Try-on ${role} worker unreachable: ${String(error)}`);
@@ -141,7 +144,7 @@ export class TryOnWorkerClient {
     try {
       const response = await fetch(`${target.baseUrl}/health`, {
         headers: this.headers(target),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
       });
       if (!response.ok) {
         return {
