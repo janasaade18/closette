@@ -29,6 +29,7 @@
       }
     },
     "formality": { "type": "string" },
+    "fit": { "type": "string", "enum": ["fitted", "regular", "oversized"] },
     "style_tags": { "type": "array", "items": { "type": "string" } },
     "availability": { "type": "string" },
     "unsuitable_conditions": { "type": "array", "items": { "type": "string" } },

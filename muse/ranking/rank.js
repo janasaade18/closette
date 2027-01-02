@@ -5,6 +5,7 @@ import { marketplaceAffinity } from "../marketplace/affinity.js";
 import { personalizeScore } from "../personalization/fit.js";
 import { average, clamp01, round4 } from "../util.js";
 import { buildLearnedVector, scoreLearnedVector } from "./learned.js";
+import { proportionPoints } from "./proportions.js";
 import { outfitDaysSinceWorn, outfitRotationPenalty } from "./rotation.js";
 
 export function pairHarmony(left, right) {
@@ -316,6 +317,10 @@ export function scoreOutfit(outfit, context, profile, events, config, learnedMod
     score = round4(clamp01(score - formalityPenalty));
     signalsUsed.push("formality_cohesion");
   }
+
+  const proportions = proportionPoints(outfit, context, profile);
+  if (proportions.points !== 0) score = round4(clamp01(score + proportions.points));
+  signalsUsed.push(...proportions.signals);
 
   // Short sleeves alone at <=18° / rain look unfinished — push jackets ahead hard.
   if (suggestsCoolLayer(context, config) && !outfit.roles?.outerwear) {

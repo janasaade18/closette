@@ -25,7 +25,7 @@ Optional:
 | `profile` | Preferred styles, favorite and disliked colors, preferred garment types, avoid lists, and free-text `explicit_preferences`. |
 | `preferences_override` | Same fields as `profile`. When a field is present here it replaces the profile field for this request. |
 
-A garment may omit category, colors, pattern, season, temperature, formality, style tags, and availability. Muse does not fill those in, except that a known subcategory supplies its taxonomy category. Pattern is stored and is not a rule.
+A garment may omit category, colors, pattern, season, temperature, formality, style tags, and availability. Muse does not fill those in, except that a known subcategory supplies its taxonomy category. Pattern is stored and is not a rule. `fit` (`fitted`, `regular` or `oversized`) moves the score a little; anything else counts as unknown.
 
 Example request: `api/examples/request.json`. Example response from the demo wardrobe at 22°C: `api/examples/response.json`. The jacket is excluded because 22°C is above its declared maximum of 18°C. The score `0.9827` is the weighted feature average for that input. It is not a probability.
 
