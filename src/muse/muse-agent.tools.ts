@@ -132,7 +132,7 @@ export const AGENT_TOOL_DECLARATIONS = [
   {
     name: 'get_wardrobe_snapshot',
     description:
-      'List the user Closette wardrobe garments available in this session (ids, categories, colors, formality). Use before styling advice or compatibility questions. Never invent garments.',
+      'List the user Closette wardrobe garments available in this session (ids, categories, colors, formality, fit). Use before styling advice or compatibility questions. Never invent garments.',
     parameters: {
       type: 'object',
       properties: {
@@ -414,6 +414,7 @@ export async function executeAgentTool(input: {
           colors: item.colors,
           formality: item.formality,
           pattern: item.pattern,
+          fit: item.fit,
           // Internal only — never repeat to the user.
           _id: item.id,
         }));

@@ -1,4 +1,5 @@
 import {
+  FITS,
   NEUTRAL_COLORS,
   SEASONS,
   SUBCATEGORY_CATEGORY,
@@ -250,6 +251,7 @@ export function normalizeGarment(raw) {
     temperatureMin: range.min,
     temperatureMax: range.max,
     formality: inferFormality(subcategory, raw.formality),
+    fit: FITS.includes(normToken(raw.fit)) ? normToken(raw.fit) : null,
     styleTags,
     availability: normAvailability(raw.availability),
     unsuitableConditions: stringList(raw.unsuitable_conditions),

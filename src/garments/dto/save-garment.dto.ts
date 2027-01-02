@@ -33,7 +33,7 @@ export class SaveGarmentDto {
 
   @ApiPropertyOptional({
     description:
-      'JSON of what the user confirmed: category, subcategory, confidence, box, color, pattern, texture. When sent, these are saved as they are and the type and appearance models do not run again.',
+      'JSON of what the user confirmed: category, subcategory, confidence, box, color, pattern, texture, fit. When sent, these are saved as they are and the type and appearance models do not run again.',
   })
   @IsOptional()
   @IsJSON()

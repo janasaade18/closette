@@ -102,6 +102,9 @@ export function listsColor(list, color) {
   return Boolean(color) && (list.includes(color) || list.includes(COLOR_FAMILIES[color]));
 }
 
+/** How a piece sits on the body. The user or the brand says, no model guesses. */
+export const FITS = ["fitted", "regular", "oversized"];
+
 /** Used only as a soft harmony bonus. Never as a reject list. */
 export const NEUTRAL_COLORS = new Set([
   "black",

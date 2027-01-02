@@ -87,6 +87,9 @@ type OwnedSave = SaveGarmentDto & { profileId: string };
 
 type KnownGarment = Partial<PreparePayload['garments'][number]>;
 
+/** How a piece sits on the body. Only the user knows, so no model reads it. */
+const FITS = ['fitted', 'regular', 'oversized'];
+
 const KNOWN_FIELDS = [
   'category',
   'subcategory',
@@ -157,6 +160,7 @@ export class SaveGarmentService {
       return this.saveNew(file, dto, saveId);
     }
     const known = this.parseAnalysis(dto.analysis);
+    const fit = this.parseFit(dto.analysis);
     const garment = known
       ? await this.supabase.updateGarment(saveId, dto.profileId, {
           category: known.category ?? existing.category,
@@ -169,6 +173,7 @@ export class SaveGarmentService {
             : (known.color ?? existing.color),
           pattern: known.pattern ?? existing.pattern,
           texture: known.texture ?? existing.texture,
+          ...(fit ? { fit } : {}),
         })
       : existing;
     return {
@@ -204,6 +209,7 @@ export class SaveGarmentService {
     }
 
     const known = this.parseAnalysis(dto.analysis);
+    const fit = this.parseFit(dto.analysis);
     const directory = await mkdtemp(join(tmpdir(), 'closette-garment-save-'));
     const imagePath = join(directory, `photo${extension}`);
     const cutoutPath = join(directory, 'cutout.png');
@@ -290,6 +296,7 @@ export class SaveGarmentService {
         lighting: prepared.lighting ?? null,
         model_version: prepared.model_version ?? null,
         type_model_version: prepared.type_model_version ?? null,
+        ...(fit ? { fit } : {}),
       };
 
       const saved = await this.supabase.insertGarment(row);
@@ -343,6 +350,12 @@ export class SaveGarmentService {
       throw new BadRequestException('analysis.subcategory is required');
     }
     return known;
+  }
+
+  /** Call after `parseAnalysis`, which refuses what isn't JSON. */
+  private parseFit(raw: string | undefined): string | null {
+    const fit = raw ? (JSON.parse(raw) as { fit?: unknown }).fit : null;
+    return typeof fit === 'string' && FITS.includes(fit) ? fit : null;
   }
 
   /** The garment service forgot the photo, so the phone has to send it. */

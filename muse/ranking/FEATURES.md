@@ -14,6 +14,18 @@ When `personalization` is `linucb` and the user has enough feature-backed feedba
 
 Defaults: `personalization_blend = 0.28`, `personalization_min_events = 3`. Feedback actions include `purchase` for future marketplace checkouts. Cold users keep the Phase 1 score.
 
+## Proportions
+
+A garment can carry `fit`: `fitted`, `regular` or `oversized`. The user picks it for closet pieces and the brand for products. `ranking/proportions.js` adds or takes points after the model's score, so the trained weights stay as they are:
+
+| Outfit | Points | Signal |
+| --- | --- | --- |
+| One of top and bottom is oversized, the other fitted | +0.03 | `balanced_proportions` |
+| Top and bottom are both oversized. Not for someone who likes streetwear, unless the occasion is work or formal | -0.08 | `heavy_proportions` |
+| A fitted jacket or coat over an oversized top or dress | -0.08 | `no_room_under_layer` |
+
+Regular pieces, and pieces without a fit, change nothing. No outfit is refused for its proportions.
+
 ## Baseline features
 
 Weights live in `ranking/weights.json`. They are renormalized over the features that have evidence. A feature with no evidence is left out. It is not replaced with a neutral guess, except when every feature is missing: the score is then `uninformed_score` (0.5).

@@ -199,6 +199,7 @@ describe('SaveGarmentService', () => {
         subcategory: 'chinos',
         pattern: { primary: 'striped', confidence: 1 },
         ignored: 'not a garment column',
+        fit: 'oversized',
       }),
     });
 
@@ -207,6 +208,7 @@ describe('SaveGarmentService', () => {
     expect(String(url)).toContain('/v1/garments/save-prep');
     const sent = (init?.body as FormData).get('known');
     expect(JSON.parse(String(sent))).not.toHaveProperty('ignored');
+    expect(JSON.parse(String(sent))).not.toHaveProperty('fit');
     expect(supabase.uploadWardrobeCutout).toHaveBeenCalledWith(
       expect.stringMatching(/\.webp$/),
       Buffer.from([82, 73, 70, 70]),
@@ -215,6 +217,7 @@ describe('SaveGarmentService', () => {
     expect(supabase.insertGarment).toHaveBeenCalledWith(
       expect.objectContaining({
         subcategory: 'chinos',
+        fit: 'oversized',
         pattern: { primary: 'striped', confidence: 1 },
         bbox: [1, 2, 3, 4],
       }),
