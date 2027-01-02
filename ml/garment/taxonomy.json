@@ -303,15 +303,126 @@
     "ring": "a finger ring"
   },
   "not_clothing": {
-    "screen": "a computer, television or phone screen",
-    "keyboard": "a laptop keyboard",
-    "food": "a plate of food",
-    "drink": "a cup, a glass or a bottle",
-    "animal": "a cat, a dog or another animal",
-    "plant": "a plant or flowers",
-    "vehicle": "a car or a bicycle",
-    "paper": "a book or a printed page",
-    "appliance": "a household appliance"
+    "food": [
+      "a photo of a plate of food",
+      "a photo of packaged food",
+      "a photo of fruit",
+      "a photo of vegetables",
+      "a photo of bread or a cake",
+      "a photo of meat or fish",
+      "a photo of a mushroom"
+    ],
+    "drink": [
+      "a photo of a carton of milk or juice",
+      "a photo of a bottle",
+      "a photo of a cup or a mug",
+      "a photo of a can or a jar",
+      "a photo of a glass of wine"
+    ],
+    "electronics": [
+      "a photo of a computer, television or phone screen",
+      "a photo of a laptop",
+      "a photo of a keyboard",
+      "a photo of a mobile phone",
+      "a photo of a camera",
+      "a photo of headphones",
+      "a photo of a remote control",
+      "a photo of an electronic device",
+      "a photo of a cable or a charger",
+      "a photo of a lamp",
+      "a photo of a clock",
+      "a photo of a screenshot of an app"
+    ],
+    "appliance": [
+      "a photo of a household appliance",
+      "a photo of a fridge or an oven",
+      "a photo of a washing machine",
+      "a photo of a machine",
+      "a photo of an engine"
+    ],
+    "kitchen": [
+      "a photo of a kitchen tool",
+      "a photo of a pot or a pan",
+      "a photo of a knife or a fork",
+      "a photo of a plastic bottle",
+      "a photo of a bucket or a basket"
+    ],
+    "tool": [
+      "a photo of a tool such as a hammer",
+      "a photo of scissors",
+      "a photo of a pen or a pencil",
+      "a photo of a gun",
+      "a photo of sports equipment",
+      "a photo of a ball",
+      "a photo of a musical instrument"
+    ],
+    "vehicle": [
+      "a photo of a car",
+      "a photo of a truck or a bus",
+      "a photo of a bicycle or a motorbike",
+      "a photo of an airplane",
+      "a photo of a boat or a ship",
+      "a photo of a train",
+      "a photo of a wheel or a tire"
+    ],
+    "animal": [
+      "a photo of a cat",
+      "a photo of a dog",
+      "a photo of a bird",
+      "a photo of a horse, a cow or a sheep",
+      "a photo of a wild animal",
+      "a photo of a fish",
+      "a photo of an insect",
+      "a photo of a snake or a lizard",
+      "a photo of a shell or a crab"
+    ],
+    "plant": [
+      "a photo of a plant",
+      "a photo of flowers",
+      "a photo of a tree"
+    ],
+    "place": [
+      "a photo of a landscape with mountains",
+      "a photo of the sea or a beach",
+      "a photo of the sky",
+      "a photo of a street",
+      "a photo of a building",
+      "a photo of a bridge",
+      "a photo of a fence",
+      "a photo of a stone"
+    ],
+    "home": [
+      "a photo of a room with furniture",
+      "a photo of a chair or a sofa",
+      "a photo of a table",
+      "a photo of a bed",
+      "a photo of a cupboard or a shelf",
+      "a photo of a door or a window",
+      "a photo of a floor or a wall",
+      "a photo of a bathroom",
+      "a photo of a toilet",
+      "a photo of a candle",
+      "a photo of a vase"
+    ],
+    "paper": [
+      "a photo of a book",
+      "a photo of a printed page",
+      "a photo of a receipt or a document",
+      "a photo of a poster or a sign",
+      "a photo of a drawing or a cartoon",
+      "a photo of a map",
+      "a photo of money or a bank card"
+    ],
+    "body": [
+      "a photo of a bare hand",
+      "a photo of a bare foot"
+    ],
+    "object": [
+      "a photo of a doll or a teddy bear",
+      "a photo of a box or a parcel",
+      "a photo of a bottle of perfume or cosmetics",
+      "a photo of medicine"
+    ]
   },
   "ambiguous_cases": [
     {

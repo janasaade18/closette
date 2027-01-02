@@ -164,7 +164,7 @@ class PipelineTest(unittest.TestCase):
         result = pipeline.predict_image(_photo(), include_mask=False)
         self.assertEqual(result["subcategory"], "t-shirt")
         self.assertEqual(result["reason"], "low_confidence")
-        self.assertEqual(pipeline.classifier.calls, 1)
+        self.assertEqual(pipeline.classifier.calls, 2)
 
     def test_unrelated_crop_confusion_does_not_force_a_full_rescore(self) -> None:
         class CropSensitive(FakeClassifier):
@@ -290,8 +290,11 @@ class PolicyTest(unittest.TestCase):
 class NotClothingTest(unittest.TestCase):
     """A photo of a laptop screen came back as "Light grey boots, 29% sure"."""
 
-    def predict(self, score, *, smear=False, share=0.0, full_share=None):
+    def predict(self, score, *, smear=False, share=0.0, full_share=None, person=False, unseen=False):
         localization = _mask(4)
+        if person:
+            localization.label_map = np.zeros((100, 80), dtype=np.uint8)
+            localization.label_map[:20, 30:50] = 11  # a face
         foreground = np.zeros((40, 40), dtype=np.float32)
         foreground[8:32, 8:32] = 0.45 if smear else 0.98
         foreground[18:22, 18:22] = 0.6 if smear else 0.98
@@ -303,7 +306,8 @@ class NotClothingTest(unittest.TestCase):
                 value = full_share if full and full_share is not None else share
                 return Scores({"boots": score, "sandals": 0.1}, None, self.name, self.model_id, None, value)
 
-        return GarmentPipeline(Classifier({}), FakeSegmenter(localization)).predict_image(_photo())
+        found = None if unseen else localization
+        return GarmentPipeline(Classifier({}), FakeSegmenter(found)).predict_image(_photo())
 
     def test_a_smear_with_a_weak_name_is_refused(self):
         result = self.predict(0.29, smear=True)
@@ -311,16 +315,27 @@ class NotClothingTest(unittest.TestCase):
         self.assertIsNone(result["subcategory"])
         self.assertIsNone(result["bbox"])
 
-    def test_a_piece_the_model_knows_is_never_refused(self):
-        self.assertEqual(self.predict(0.7, smear=True, share=0.9)["subcategory"], "boots")
+    def test_a_sure_name_does_not_excuse_something_that_is_not_clothing(self):
+        # The name's score only compares garments: biscuits were "sandals, 64%".
+        for score in (0.64, 0.85, 0.99):
+            self.assertEqual(self.predict(score, share=0.9)["reason"], "not_clothing")
+            self.assertEqual(self.predict(score, share=0.9, unseen=True)["reason"], "not_clothing")
+
+    def test_a_smear_with_a_sure_name_is_kept(self):
+        self.assertEqual(self.predict(0.7, smear=True, share=0.1)["subcategory"], "boots")
 
     def test_a_solid_shape_with_a_weak_name_only_asks(self):
         result = self.predict(0.29)
         self.assertEqual((result["status"], result["subcategory"]), ("review", "boots"))
 
     def test_an_everyday_thing_is_refused_when_crop_and_photo_agree(self):
-        self.assertEqual(self.predict(0.4, share=0.8)["reason"], "not_clothing")
-        self.assertEqual(self.predict(0.4, share=0.8, full_share=0.1)["subcategory"], "boots")
+        self.assertEqual(self.predict(0.4, share=0.7)["reason"], "not_clothing")
+        self.assertEqual(self.predict(0.4, share=0.7, full_share=0.1)["subcategory"], "boots")
+        self.assertEqual(self.predict(0.4, share=0.1, full_share=0.7)["subcategory"], "boots")
+
+    def test_the_whole_photo_is_enough_unless_someone_wears_the_piece(self):
+        self.assertEqual(self.predict(0.9, share=0.1, full_share=0.95)["reason"], "not_clothing")
+        self.assertEqual(self.predict(0.9, share=0.1, full_share=0.95, person=True)["subcategory"], "boots")
 
     def test_the_box_covers_the_whole_shoe(self):
         labels = np.zeros((100, 80), dtype=np.uint8)

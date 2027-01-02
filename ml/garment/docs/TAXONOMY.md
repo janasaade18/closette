@@ -49,6 +49,26 @@ Each label has a one-sentence definition and a FashionCLIP prompt in `taxonomy.j
 
 **Hat vs hood.** A hood sewn onto a hoodie is part of the hoodie, not a hat.
 
-**Not clothing.** A photo is refused with reason `not_clothing` only when the best label scores under 0.50 and one of these is true: SegFormer sees a faint smear instead of a solid shape (its unsure area is larger than the shape), or the `not_clothing` prompts in `taxonomy.json` (a screen, food, a pet) take over half of the score on both the crop and the full photo. On 128 clothing photos the smear rule fires for one, a scarf that fills the frame. On 39 photos of other things, 28 are caught by it or have no garment region. The `not_clothing` prompts have not been measured yet.
+**Not clothing.** The label scores only compare garments with each other, so they can be high on anything: a packet of biscuits was "sandals", over 60%. A limit on that score doesn't help. At 80% it would refuse 28% of real clothes and still accept 7% of random objects.
+
+So every photo is also compared with about 90 everyday things, grouped under `not_clothing` in `taxonomy.json`. The share of the score they take decides, whatever the best label scores. A photo is refused with reason `not_clothing` when that share is:
+
+- 0.6 or more on both the crop and the whole photo (0.5 when SegFormer saw no clothes), or
+- 0.8 or more on the whole photo alone, unless a person is in it. Someone at the beach is mostly beach.
+
+A faint SegFormer smear with a best label under 0.50 is refused too, as before.
+
+Measured with the real FashionCLIP and SegFormer weights:
+
+| Photos | Accepted before | Accepted now |
+| --- | --- | --- |
+| Groceries (56, GroceryStoreDataset) | 27 | 0 |
+| Random things (140, imagenet-sample-images) | 63 | 3 |
+| Clothes by phone (125, clothing-dataset-small) | 125 | 125 |
+| Closet test set (33) | 32 | 32 |
+
+FashionCLIP alone, without the box, refuses none of 400 earrings and necklaces and 0.1% of 713 clothing photos.
+
+The list must stay general. With every food and shop description taken out, groceries were still refused 99% of the time, so don't add a line for each photo that gets through. Leave out things made of cloth, and things that look like a garment or a bag: a pillow, a towel, a suitcase, a statue in a dress. They make the check refuse real pieces.
 
 The abstention list in `labels.*.ambiguous_with` is symmetric. When the top two scores are one of these pairs and are within 0.08, the API returns `review` instead of `success`.
